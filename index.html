@@ -1,0 +1,1981 @@
+<!DOCTYPE html>
+<!-- cspell:ignore probs Probs voisins VOISINS orphelins Orphelins mult Mult ewma EWMA lookback backtest Backtest softmax preds Preds -->
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="color-scheme" content="dark">
+  <title>Roulette Analyzer &amp; Pattern Detector</title>
+  <style>
+    :root {
+      --bg-page: #070b12;
+      --bg-panel: #0f172a;
+      --bg-card: #131d33;
+      --bg-card-hover: #1a2845;
+      --border: rgba(148, 163, 184, 0.22);
+      --border-strong: rgba(226, 232, 240, 0.36);
+
+      --text-main: #f8fafc;
+      --text-dim: #94a3b8;
+
+      --red: #dc2626;
+      --red-hover: #ef4444;
+      --black: #182235;
+      --black-hover: #24334d;
+      --green: #059669;
+      --green-hover: #10b981;
+
+      --accent-green: #10b981;
+      --accent-amber: #f59e0b;
+      --accent-red: #f43f5e;
+      --accent-cyan: #22d3ee;
+
+      --radius: 14px;
+      --radius-sm: 10px;
+    }
+
+    *,
+    *::before,
+    *::after {
+      box-sizing: border-box;
+    }
+
+    html {
+      color-scheme: dark;
+      font-family: Inter, ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      background: var(--bg-page);
+      color: var(--text-main);
+      -webkit-font-smoothing: antialiased;
+    }
+
+    body {
+      margin: 0;
+      min-height: 100vh;
+      padding: 20px;
+      background:
+        radial-gradient(ellipse 75% 40% at 50% -10%, rgba(16, 185, 129, 0.12), transparent 65%),
+        var(--bg-page);
+    }
+
+    .tabular {
+      font-variant-numeric: tabular-nums;
+    }
+
+    .app {
+      max-width: 1280px;
+      margin: 0 auto;
+      display: flex;
+      flex-direction: column;
+      gap: 20px;
+    }
+
+    /* ============================================================
+       1. STREAMLINED TOP BAR & HISTORY STRIP
+    ============================================================ */
+    .top-panel {
+      background: var(--bg-panel);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      padding: 18px 22px;
+      display: flex;
+      flex-direction: column;
+      gap: 16px;
+    }
+
+    .input-bar {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 14px;
+    }
+
+    .title-group {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+    }
+
+    .wheel-dot {
+      width: 14px;
+      height: 14px;
+      border-radius: 50%;
+      background: var(--accent-green);
+      box-shadow: 0 0 12px var(--accent-green);
+      flex-shrink: 0;
+    }
+
+    .app-title {
+      margin: 0;
+      font-size: 1.35rem;
+      font-weight: 800;
+      letter-spacing: -0.02em;
+    }
+
+    .entry-controls {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 10px;
+      flex: 1 1 380px;
+      justify-content: flex-end;
+    }
+
+    .spin-form {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+
+    .input-box-wrap {
+      position: relative;
+      display: flex;
+      align-items: center;
+    }
+
+    .spin-input {
+      width: 210px;
+      padding: 12px 46px 12px 16px;
+      font-size: 1.15rem;
+      font-weight: 700;
+      color: var(--text-main);
+      background: var(--bg-page);
+      border: 2px solid var(--border-strong);
+      border-radius: var(--radius-sm);
+      outline: none;
+      transition: border-color 140ms ease, box-shadow 140ms ease;
+    }
+
+    .spin-input::placeholder {
+      color: var(--text-dim);
+      font-weight: 500;
+      font-size: 0.95rem;
+    }
+
+    .spin-input:focus {
+      border-color: var(--accent-green);
+      box-shadow: 0 0 0 4px rgba(16, 185, 129, 0.18);
+    }
+
+    .input-color-badge {
+      position: absolute;
+      right: 12px;
+      width: 22px;
+      height: 22px;
+      border-radius: 50%;
+      border: 1px solid rgba(255, 255, 255, 0.28);
+      background: var(--bg-card);
+      pointer-events: none;
+      transition: background 120ms ease;
+    }
+    .input-color-badge.red { background: var(--red); }
+    .input-color-badge.black { background: #0b1220; border-color: #64748b; }
+    .input-color-badge.green { background: var(--green); }
+
+    .btn {
+      padding: 12px 18px;
+      font-size: 0.98rem;
+      font-weight: 700;
+      border-radius: var(--radius-sm);
+      border: 1px solid var(--border-strong);
+      background: var(--bg-card);
+      color: var(--text-main);
+      cursor: pointer;
+      transition: background 120ms ease, transform 70ms ease, opacity 120ms ease;
+      user-select: none;
+    }
+
+    .btn:hover:not(:disabled) {
+      background: var(--bg-card-hover);
+    }
+
+    .btn:active:not(:disabled) {
+      transform: scale(0.97);
+    }
+
+    .btn:disabled {
+      opacity: 0.38;
+      cursor: not-allowed;
+    }
+
+    .btn-add {
+      background: var(--accent-green);
+      border-color: var(--accent-green);
+      color: #041a11;
+    }
+
+    .btn-add:hover:not(:disabled) {
+      background: #34d399;
+    }
+
+    .btn-clear {
+      border-color: rgba(244, 63, 94, 0.45);
+      color: #fda4af;
+      background: rgba(244, 63, 94, 0.12);
+    }
+
+    .btn-clear:hover:not(:disabled) {
+      background: rgba(244, 63, 94, 0.24);
+      color: #fff;
+    }
+
+    /* Spin History Strip (Last 20, Newest Left) */
+    .history-wrap {
+      display: flex;
+      align-items: center;
+      gap: 14px;
+      padding-top: 14px;
+      border-top: 1px solid var(--border);
+    }
+
+    .history-label {
+      font-size: 0.85rem;
+      font-weight: 700;
+      text-transform: uppercase;
+      letter-spacing: 0.05em;
+      color: var(--text-dim);
+      white-space: nowrap;
+    }
+
+    .history-strip {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      overflow-x: auto;
+      padding: 4px 2px;
+      flex: 1;
+      min-height: 54px;
+      scrollbar-width: thin;
+      scrollbar-color: rgba(148, 163, 184, 0.35) transparent;
+    }
+
+    .history-empty {
+      color: var(--text-dim);
+      font-size: 0.98rem;
+    }
+
+    .hist-circle {
+      flex: 0 0 auto;
+      width: 46px;
+      height: 46px;
+      border-radius: 50%;
+      display: grid;
+      place-items: center;
+      font-size: 1.12rem;
+      font-weight: 800;
+      color: #fff;
+      border: 2px solid rgba(255, 255, 255, 0.2);
+      animation: pop 160ms ease-out;
+    }
+
+    .hist-circle.red { background: var(--red); }
+    .hist-circle.black { background: #162033; border-color: #64748b; }
+    .hist-circle.green { background: var(--green); }
+
+    .hist-circle.newest {
+      width: 50px;
+      height: 50px;
+      font-size: 1.24rem;
+      border-color: #fff;
+      box-shadow: 0 0 0 3px rgba(34, 211, 238, 0.55), 0 0 18px rgba(34, 211, 238, 0.35);
+    }
+
+    @keyframes pop {
+      from { opacity: 0; transform: scale(0.75); }
+      to { opacity: 1; transform: scale(1); }
+    }
+
+    /* ============================================================
+       2. FULL INTERACTIVE EUROPEAN ROULETTE TABLE
+    ============================================================ */
+    .table-panel {
+      background: linear-gradient(180deg, #0d1a26 0%, #0b1420 100%);
+      border: 1px solid rgba(16, 185, 129, 0.28);
+      border-radius: var(--radius);
+      padding: 20px;
+      overflow-x: auto;
+    }
+
+    .roulette-table {
+      display: grid;
+      grid-template-columns: 74px repeat(12, minmax(56px, 1fr)) 92px;
+      grid-template-rows: repeat(3, 64px) 58px 64px;
+      gap: 6px;
+      min-width: 880px;
+    }
+
+    .pocket-btn {
+      position: relative;
+      border: 1px solid rgba(255, 255, 255, 0.22);
+      border-radius: 8px;
+      color: #fff;
+      font-size: 1.32rem;
+      font-weight: 800;
+      cursor: pointer;
+      display: grid;
+      place-items: center;
+      transition: transform 70ms ease, filter 120ms ease, box-shadow 140ms ease;
+      user-select: none;
+    }
+
+    .pocket-btn:hover {
+      filter: brightness(1.18);
+      transform: translateY(-1px);
+      z-index: 2;
+    }
+
+    .pocket-btn:active {
+      transform: scale(0.95);
+    }
+
+    .pocket-btn:focus-visible,
+    .btn:focus-visible {
+      outline: 2px solid var(--accent-cyan);
+      outline-offset: 2px;
+    }
+
+    .pocket-btn.zero {
+      grid-column: 1;
+      grid-row: 1 / 4;
+      background: linear-gradient(180deg, #059669, #047857);
+      border-color: rgba(52, 211, 153, 0.65);
+      font-size: 1.65rem;
+    }
+
+    .pocket-btn.red {
+      background: linear-gradient(180deg, #dc2626, #b91c1c);
+      border-color: rgba(252, 165, 165, 0.35);
+    }
+
+    .pocket-btn.black {
+      background: linear-gradient(180deg, #1e293b, #0f172a);
+      border-color: rgba(148, 163, 184, 0.35);
+    }
+
+    .pocket-btn.last-hit {
+      box-shadow: 0 0 0 3px #fff, 0 0 18px rgba(34, 211, 238, 0.8);
+      z-index: 3;
+    }
+
+    .pocket-btn.hot-pick {
+      box-shadow: inset 0 0 0 2px #fde047;
+    }
+
+    .pocket-btn.last-hit.hot-pick {
+      box-shadow: 0 0 0 3px #fff, inset 0 0 0 2px #fde047, 0 0 18px rgba(34, 211, 238, 0.8);
+    }
+
+    /* Outside Bet Overlay Tiles */
+    .outside-box {
+      background: var(--bg-card);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      gap: 2px;
+      padding: 4px 6px;
+      text-align: center;
+      transition: border-color 180ms ease, background 180ms ease, box-shadow 180ms ease;
+    }
+
+    .outside-box.highlight-bet {
+      border-color: rgba(16, 185, 129, 0.8);
+      background: rgba(16, 185, 129, 0.14);
+      box-shadow: 0 0 16px rgba(16, 185, 129, 0.18);
+    }
+
+    .outside-name {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      font-size: 0.86rem;
+      font-weight: 700;
+      color: var(--text-dim);
+      letter-spacing: 0.02em;
+      text-transform: uppercase;
+    }
+
+    .outside-box.highlight-bet .outside-name {
+      color: #ecfdf5;
+    }
+
+    .outside-pct {
+      font-size: 1.15rem;
+      font-weight: 800;
+      color: var(--text-main);
+      line-height: 1.1;
+    }
+
+    .outside-box.highlight-bet .outside-pct {
+      color: #34d399;
+    }
+
+    .diamond {
+      width: 13px;
+      height: 13px;
+      transform: rotate(45deg);
+      display: inline-block;
+      border: 1.5px solid rgba(255, 255, 255, 0.45);
+      flex-shrink: 0;
+    }
+    .diamond.red { background: var(--red); }
+    .diamond.black { background: #090e1a; border-color: #94a3b8; }
+
+    /* ============================================================
+       3. NEXT MOVE RECOMMENDATION PANEL (3 LARGE CARDS)
+    ============================================================ */
+    .summary-grid {
+      display: grid;
+      grid-template-columns: 1.25fr 1.15fr 0.85fr;
+      gap: 18px;
+    }
+
+    .summary-card {
+      background: var(--bg-panel);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      padding: 20px 22px;
+      display: flex;
+      flex-direction: column;
+      gap: 16px;
+    }
+
+    .summary-card-title {
+      margin: 0;
+      font-size: 0.92rem;
+      font-weight: 800;
+      text-transform: uppercase;
+      letter-spacing: 0.06em;
+      color: var(--text-dim);
+    }
+
+    /* Card 1: Best Outside Bets */
+    .best-bets-list {
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+      flex: 1;
+      justify-content: center;
+    }
+
+    .best-bet-item {
+      background: var(--bg-card);
+      border: 1px solid rgba(16, 185, 129, 0.35);
+      border-radius: var(--radius-sm);
+      padding: 14px 16px;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+
+    .best-bet-row {
+      display: flex;
+      align-items: baseline;
+      justify-content: space-between;
+      gap: 10px;
+    }
+
+    .best-bet-name {
+      font-size: 1.28rem;
+      font-weight: 800;
+      color: var(--text-main);
+    }
+
+    .best-bet-pct {
+      font-size: 1.55rem;
+      font-weight: 900;
+      color: #34d399;
+    }
+
+    .best-bet-bar-track {
+      height: 8px;
+      background: rgba(7, 11, 18, 0.85);
+      border-radius: 999px;
+      overflow: hidden;
+    }
+
+    .best-bet-bar-fill {
+      height: 100%;
+      background: linear-gradient(90deg, #059669, #34d399);
+      border-radius: 999px;
+      transition: width 300ms ease;
+    }
+
+    .best-bet-meta {
+      display: flex;
+      justify-content: space-between;
+      font-size: 0.82rem;
+      font-weight: 700;
+      color: var(--text-dim);
+    }
+
+    .skip-banner {
+      padding: 10px 14px;
+      border-radius: var(--radius-sm);
+      background: rgba(245, 158, 11, 0.14);
+      border: 1px solid rgba(245, 158, 11, 0.45);
+      color: #fcd34d;
+      font-size: 0.9rem;
+      font-weight: 700;
+      text-align: center;
+    }
+
+    .wheel-zone-bar {
+      background: var(--bg-card);
+      border: 1px solid rgba(34, 211, 238, 0.35);
+      border-radius: var(--radius-sm);
+      padding: 10px 14px;
+      font-size: 0.86rem;
+      font-weight: 700;
+      color: #a5f3fc;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      flex-wrap: wrap;
+    }
+
+    .bankroll-line {
+      font-size: 0.86rem;
+      font-weight: 700;
+      color: #34d399;
+    }
+
+    /* Card 2: Top 4 Hot / Due Numbers */
+    .top4-grid {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 12px;
+      flex: 1;
+    }
+
+    .top4-item {
+      background: var(--bg-card);
+      border: 1px solid var(--border);
+      border-radius: var(--radius-sm);
+      padding: 12px 14px;
+      display: flex;
+      align-items: center;
+      gap: 14px;
+    }
+
+    .top4-ball {
+      width: 48px;
+      height: 48px;
+      border-radius: 50%;
+      display: grid;
+      place-items: center;
+      font-size: 1.3rem;
+      font-weight: 900;
+      color: #fff;
+      border: 2px solid rgba(255, 255, 255, 0.28);
+      flex-shrink: 0;
+    }
+    .top4-ball.red { background: var(--red); }
+    .top4-ball.black { background: #162033; border-color: #64748b; }
+    .top4-ball.green { background: var(--green); }
+
+    .top4-info {
+      display: flex;
+      flex-direction: column;
+      gap: 2px;
+    }
+
+    .top4-pct {
+      font-size: 1.25rem;
+      font-weight: 800;
+      color: var(--text-main);
+    }
+
+    .top4-tag {
+      font-size: 0.84rem;
+      font-weight: 600;
+      color: var(--text-dim);
+    }
+
+    /* Card 3: Simple RNG Status */
+    .rng-body {
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+      gap: 16px;
+      flex: 1;
+    }
+
+    .rng-status-pill {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      padding: 14px 16px;
+      border-radius: var(--radius-sm);
+      font-size: 1.22rem;
+      font-weight: 800;
+      text-align: center;
+      border: 1px solid transparent;
+    }
+
+    .rng-normal {
+      background: rgba(16, 185, 129, 0.16);
+      border-color: rgba(16, 185, 129, 0.5);
+      color: #34d399;
+    }
+
+    .rng-slight {
+      background: rgba(245, 158, 11, 0.16);
+      border-color: rgba(245, 158, 11, 0.5);
+      color: #fcd34d;
+    }
+
+    .rng-broken {
+      background: rgba(244, 63, 94, 0.18);
+      border-color: rgba(244, 63, 94, 0.55);
+      color: #fda4af;
+    }
+
+    .rng-spin-counter {
+      background: var(--bg-card);
+      border: 1px solid var(--border);
+      border-radius: var(--radius-sm);
+      padding: 14px 16px;
+      display: flex;
+      align-items: baseline;
+      justify-content: space-between;
+    }
+
+    .rng-spin-label {
+      font-size: 1rem;
+      font-weight: 700;
+      color: var(--text-dim);
+    }
+
+    .rng-spin-num {
+      font-size: 2rem;
+      font-weight: 900;
+      color: var(--text-main);
+      line-height: 1;
+    }
+
+    .rng-note {
+      font-size: 0.88rem;
+      color: var(--text-dim);
+      min-height: 1.2em;
+    }
+
+    .rng-leader {
+      font-size: 0.82rem;
+      font-weight: 700;
+      color: var(--accent-cyan);
+      letter-spacing: 0.01em;
+    }
+
+    /* Responsive */
+    @media (max-width: 1024px) {
+      .summary-grid {
+        grid-template-columns: 1fr;
+      }
+    }
+
+    @media (max-width: 640px) {
+      body {
+        padding: 12px;
+      }
+      .top-panel,
+      .table-panel,
+      .summary-card {
+        padding: 14px;
+      }
+      .spin-input {
+        width: 165px;
+      }
+      .entry-controls {
+        justify-content: flex-start;
+      }
+    }
+
+    dialog.chips-dialog {
+      background: var(--bg-panel);
+      color: var(--text-main);
+      border: 1px solid var(--border-strong);
+      border-radius: var(--radius);
+      padding: 24px;
+      max-width: 380px;
+      width: calc(100% - 24px);
+      box-shadow: 0 24px 60px rgba(0, 0, 0, 0.75);
+    }
+
+    dialog.chips-dialog::backdrop {
+      background: rgba(3, 7, 15, 0.78);
+      backdrop-filter: blur(4px);
+    }
+
+    .chips-dialog-title {
+      margin: 0 0 8px;
+      font-size: 1.18rem;
+      font-weight: 800;
+    }
+
+    .chips-dialog-sub {
+      margin: 0 0 16px;
+      font-size: 0.9rem;
+      color: var(--text-dim);
+    }
+
+    .chips-dialog-row {
+      display: flex;
+      gap: 10px;
+    }
+
+    .btn-chips {
+      border-color: rgba(34, 211, 238, 0.45);
+      color: #67e8f9;
+      background: rgba(34, 211, 238, 0.1);
+    }
+
+    .btn-chips:hover:not(:disabled) {
+      background: rgba(34, 211, 238, 0.2);
+    }
+
+    .chip-pill {
+      display: inline-flex;
+      align-items: center;
+      padding: 2px 9px;
+      border-radius: 999px;
+      font-size: 0.82rem;
+      font-weight: 800;
+      background: rgba(16, 185, 129, 0.18);
+      border: 1px solid rgba(16, 185, 129, 0.45);
+      color: #34d399;
+    }
+
+    .chip-pill.zero {
+      background: rgba(148, 163, 184, 0.12);
+      border-color: var(--border);
+      color: var(--text-dim);
+    }
+  </style>
+</head>
+<body>
+  <main class="app">
+    <!-- 1. TOP BAR: AUTO-FOCUSED INPUT + UNDO/CLEAR + LAST 20 HISTORY STRIP -->
+    <section class="top-panel" aria-label="Spin Entry and History">
+      <div class="input-bar">
+        <div class="title-group">
+          <span class="wheel-dot" aria-hidden="true"></span>
+          <h1 class="app-title">Roulette Analyzer</h1>
+        </div>
+
+        <div class="entry-controls">
+          <form id="spinForm" class="spin-form" autocomplete="off">
+            <div class="input-box-wrap">
+              <input
+                id="numberInput"
+                class="spin-input tabular"
+                type="text"
+                inputmode="numeric"
+                placeholder="Type 0–36 + Enter"
+                autofocus
+                aria-label="Enter roulette number 0 to 36 and press Enter"
+              >
+              <span id="inputColorDot" class="input-color-badge" aria-hidden="true"></span>
+            </div>
+            <button type="submit" class="btn btn-add">Add</button>
+          </form>
+
+          <button type="button" id="chipsBtn" class="btn btn-chips tabular" title="Set your total equal chips">Chips: 100</button>
+          <button type="button" id="undoBtn" class="btn" disabled>Undo</button>
+          <button type="button" id="clearBtn" class="btn btn-clear" disabled>Clear</button>
+        </div>
+      </div>
+
+      <div class="history-wrap">
+        <span class="history-label">Last 20</span>
+        <section id="historyStrip" class="history-strip" aria-live="polite" aria-label="Last 20 roulette spins">
+          <span class="history-empty">Type a number (0–36) or click any pocket on the table below.</span>
+        </section>
+      </div>
+    </section>
+
+    <!-- 2. FULL INTERACTIVE EUROPEAN ROULETTE TABLE WITH LIVE OVERLAY -->
+    <section class="table-panel" aria-label="Interactive European Roulette Table">
+      <div id="rouletteTable" class="roulette-table"></div>
+    </section>
+
+    <!-- 3. NEXT MOVE RECOMMENDATION PANEL (3 LARGE CARDS) -->
+    <section class="summary-grid" aria-label="Next Move Recommendations">
+      <!-- Card 1: Best Outside Bets -->
+      <article class="summary-card">
+        <h2 class="summary-card-title">Best Outside Bets (High Confidence)</h2>
+        <div id="bestBetsList" class="best-bets-list"></div>
+      </article>
+
+      <!-- Card 2: Top 4 Hot / Due Numbers -->
+      <article class="summary-card">
+        <h2 class="summary-card-title">Top 4 Hot / Due Numbers</h2>
+        <div id="top4Grid" class="top4-grid"></div>
+        <div id="wheelZoneBar" class="wheel-zone-bar tabular">Wheel Zone (5 Neighbors, R:R 6.2:1): —</div>
+        <div id="insideComboBar" class="wheel-zone-bar tabular" style="border-color: rgba(167, 139, 250, 0.35); color: #ddd6fe;">Inside Combo (Split/Street/Corner): —</div>
+      </article>
+
+      <!-- Card 3: Simple RNG Status -->
+      <article class="summary-card">
+        <h2 class="summary-card-title">RNG Status</h2>
+        <div class="rng-body">
+          <div id="rngStatusPill" class="rng-status-pill rng-normal">Random / Normal</div>
+          <div class="rng-spin-counter">
+            <span class="rng-spin-label">Total Spins</span>
+            <span id="totalSpinsValue" class="rng-spin-num tabular">0</span>
+          </div>
+          <div id="rngNote" class="rng-note tabular">Enter 30+ spins for full bias detection.</div>
+          <div id="bankrollLine" class="bankroll-line tabular">Virtual Bankroll: 1,000.0 (0.0%)</div>
+          <div id="rngLeader" class="rng-leader">Active Leader: Balanced Ensemble</div>
+        </div>
+      </article>
+    </section>
+  </main>
+
+  <dialog id="chipsModal" class="chips-dialog" aria-labelledby="chipsModalTitle">
+    <form id="chipsForm" method="dialog" autocomplete="off">
+      <h2 id="chipsModalTitle" class="chips-dialog-title">Equal Chips Setup</h2>
+      <p class="chips-dialog-sub">How many equal-value chips do you have? All bet recommendations will be sized in chips.</p>
+      <div class="chips-dialog-row">
+        <input
+          id="chipsInput"
+          class="spin-input tabular"
+          style="width: 100%;"
+          type="number"
+          min="1"
+          max="1000000"
+          value="100"
+          required
+          aria-label="Total equal chips"
+        >
+        <button type="submit" class="btn btn-add">Start</button>
+      </div>
+    </form>
+  </dialog>
+
+  <script>
+    (() => {
+      "use strict";
+
+      // =========================================================================
+      // EUROPEAN ROULETTE DEFINITIONS
+      // =========================================================================
+      const RED_NUMBERS = new Set([1, 3, 5, 7, 9, 12, 14, 16, 18, 19, 21, 23, 25, 27, 30, 32, 34, 36]);
+      const STORAGE_KEY = "roulette_analyzer_history_v1";
+
+      function getColor(n) {
+        if (n === 0) return "green";
+        return RED_NUMBERS.has(n) ? "red" : "black";
+      }
+
+      const POCKETS = Array.from({ length: 37 }, (_, n) => ({
+        n,
+        color: getColor(n),
+        parity: n === 0 ? "zero" : (n % 2 === 0 ? "even" : "odd"),
+        highLow: n === 0 ? "zero" : (n <= 18 ? "low" : "high"),
+        dozen: n === 0 ? 0 : (n <= 12 ? 1 : (n <= 24 ? 2 : 3)),
+        column: n === 0 ? 0 : (n % 3 === 0 ? 3 : n % 3)
+      }));
+
+      // =========================================================================
+      // INTERNAL STATISTICAL & RNG DEVIATION ENGINE (HIDDEN JARGON)
+      // =========================================================================
+      function logGamma(z) {
+        const p = [
+          676.5203681218851, -1259.1392167224028, 771.32342877765313,
+          -176.61502916214059, 12.507343278686905, -0.13857109526572012,
+          9.9843695780195716e-6, 1.5056327351493116e-7
+        ];
+        if (z < 0.5) return Math.log(Math.PI) - Math.log(Math.sin(Math.PI * z)) - logGamma(1 - z);
+        z -= 1;
+        let x = 0.99999999999980993;
+        for (let i = 0; i < p.length; i++) x += p[i] / (z + i + 1);
+        const t = z + p.length - 0.5;
+        return 0.5 * Math.log(2 * Math.PI) + (z + 0.5) * Math.log(t) - t + Math.log(x);
+      }
+
+      function regularizedGammaQ(a, x) {
+        if (x <= 0) return 1;
+        if (x < a + 1) {
+          let ap = a, sum = 1 / a, del = sum;
+          for (let n = 1; n <= 200; n++) {
+            ap += 1;
+            del *= x / ap;
+            sum += del;
+            if (Math.abs(del) < Math.abs(sum) * 1e-12) break;
+          }
+          return Math.max(0, Math.min(1, 1 - sum * Math.exp(-x + a * Math.log(x) - logGamma(a))));
+        }
+        let b = x + 1 - a, c = 1e30, d = 1 / b, h = d;
+        for (let i = 1; i <= 200; i++) {
+          const an = -i * (i - a);
+          b += 2;
+          d = an * d + b;
+          if (Math.abs(d) < 1e-30) d = 1e-30;
+          c = b + an / c;
+          if (Math.abs(c) < 1e-30) c = 1e-30;
+          d = 1 / d;
+          const del = d * c;
+          h *= del;
+          if (Math.abs(del - 1) < 1e-12) break;
+        }
+        return Math.max(0, Math.min(1, Math.exp(-x + a * Math.log(x) - logGamma(a)) * h));
+      }
+
+      function chiSquareP(observed, probs, total) {
+        if (total <= 0) return 1;
+        let chi2 = 0;
+        for (let i = 0; i < observed.length; i++) {
+          const exp = total * probs[i];
+          if (exp > 0) {
+            const diff = observed[i] - exp;
+            chi2 += (diff * diff) / exp;
+          }
+        }
+        const df = observed.length - 1;
+        return chi2 <= 0 ? 1 : regularizedGammaQ(df / 2, chi2 / 2);
+      }
+
+      function runsZ(history) {
+        const seq = [];
+        for (const n of history) {
+          const c = POCKETS[n].color;
+          if (c === "red" || c === "black") seq.push(c);
+        }
+        const m = seq.length;
+        if (m < 8) return { z: 0, p: 1, valid: false };
+        let n1 = 0, n2 = 0, runs = 1;
+        for (let i = 0; i < m; i++) {
+          if (seq[i] === "red") n1++;
+          else n2++;
+          if (i > 0 && seq[i] !== seq[i - 1]) runs++;
+        }
+        if (n1 === 0 || n2 === 0) return { z: 0, p: 1, valid: false };
+        const exp = (2 * n1 * n2) / m + 1;
+        const variance = (2 * n1 * n2 * (2 * n1 * n2 - m)) / (m * m * (m - 1));
+        if (variance <= 0) return { z: 0, p: 1, valid: false };
+        const z = (runs - exp) / Math.sqrt(variance);
+        const p = regularizedGammaQ(0.5, (z * z) / 2);
+        return { z, p, valid: true };
+      }
+
+      // =========================================================================
+      // EUROPEAN WHEEL ORDER & SECTORS
+      // =========================================================================
+      const WHEEL_ORDER = [
+        0, 32, 15, 19, 4, 21, 2, 25, 17, 34, 6, 27, 13, 36, 11, 30, 8, 23, 10,
+        5, 24, 16, 33, 1, 20, 14, 31, 9, 22, 18, 29, 7, 28, 12, 35, 3, 26
+      ];
+      const WHEEL_POS = new Array(37);
+      WHEEL_ORDER.forEach((num, idx) => { WHEEL_POS[num] = idx; });
+
+      const SECTOR_VOISINS = new Set([22, 18, 29, 7, 28, 12, 35, 3, 26, 0, 32, 15, 19, 4, 21, 2, 25]);
+      const SECTOR_TIERS   = new Set([27, 13, 36, 11, 30, 8, 23, 10, 5, 24, 16, 33]);
+      // Remaining 8 numbers belong to Orphelins: [1, 20, 14, 31, 9, 17, 34, 6]
+      function getWheelSector(n) {
+        if (SECTOR_VOISINS.has(n)) return "voisins";
+        if (SECTOR_TIERS.has(n)) return "tiers";
+        return "orphelins";
+      }
+
+      // Modular multiplicative inverse in F_37 (37 is prime)
+      const MOD37_INV = new Array(37).fill(0);
+      for (let a = 1; a < 37; a++) {
+        for (let b = 1; b < 37; b++) {
+          if ((a * b) % 37 === 1) { MOD37_INV[a] = b; break; }
+        }
+      }
+
+      function normalizeProbs(arr) {
+        let sum = 0;
+        for (let i = 0; i < 37; i++) sum += arr[i];
+        if (sum <= 0) return new Array(37).fill(1 / 37);
+        return arr.map(v => v / sum);
+      }
+
+      // -------------------------------------------------------------------------
+      // MODEL 1: Multi-Order Markov Chain with Laplace Smoothing (1st, 2nd, 3rd)
+      // -------------------------------------------------------------------------
+      function getCategoryMultiMarkov(history, accessor, categories, priors) {
+        const n = history.length;
+        if (n < 2) return { ...priors };
+
+        const orders = [
+          { k: 1, alpha: 6, w: 0.45 },
+          { k: 2, alpha: 7, w: 0.35 },
+          { k: 3, alpha: 8, w: 0.20 }
+        ];
+
+        const blended = {};
+        categories.forEach(c => (blended[c] = 0));
+        let totalWeight = 0;
+
+        for (const ord of orders) {
+          if (n <= ord.k) continue;
+          const counts = {};
+          categories.forEach(c => (counts[c] = 0));
+          let matches = 0;
+
+          for (let i = 0; i < n - ord.k; i++) {
+            let match = true;
+            for (let j = 0; j < ord.k; j++) {
+              if (accessor(POCKETS[history[i + j]]) !== accessor(POCKETS[history[n - ord.k + j]])) {
+                match = false;
+                break;
+              }
+            }
+            if (match) {
+              const nxt = accessor(POCKETS[history[i + ord.k]]);
+              if (counts[nxt] !== undefined) { counts[nxt]++; matches++; }
+            }
+          }
+
+          const effW = ord.k === 1 ? ord.w : (matches > 0 ? ord.w * (matches / (matches + 2)) : 0);
+          if (effW <= 0) continue;
+          totalWeight += effW;
+          for (const c of categories) {
+            const p = (counts[c] + ord.alpha * priors[c]) / (matches + ord.alpha);
+            blended[c] += effW * p;
+          }
+        }
+
+        if (totalWeight <= 0) return { ...priors };
+        for (const c of categories) blended[c] /= totalWeight;
+        return blended;
+      }
+
+      function modelMultiOrderMarkov(history) {
+        const n = history.length;
+        if (n < 2) return new Array(37).fill(1 / 37);
+
+        // Pocket-level 1st, 2nd, 3rd order with Laplace smoothing
+        const pocketProbs = new Array(37).fill(0);
+        const orders = [
+          { k: 1, alpha: 14, w: 0.50 },
+          { k: 2, alpha: 12, w: 0.30 },
+          { k: 3, alpha: 10, w: 0.20 }
+        ];
+        let totalW = 0;
+
+        for (const ord of orders) {
+          if (n <= ord.k) continue;
+          const counts = new Array(37).fill(0);
+          let matches = 0;
+          for (let i = 0; i < n - ord.k; i++) {
+            let ok = true;
+            for (let j = 0; j < ord.k; j++) {
+              if (history[i + j] !== history[n - ord.k + j]) { ok = false; break; }
+            }
+            if (ok) { counts[history[i + ord.k]]++; matches++; }
+          }
+          const effW = ord.k === 1 ? ord.w : (matches > 0 ? ord.w * (matches / (matches + 1.5)) : 0);
+          if (effW <= 0) continue;
+          totalW += effW;
+          for (let i = 0; i < 37; i++) {
+            pocketProbs[i] += effW * ((counts[i] + ord.alpha / 37) / (matches + ord.alpha));
+          }
+        }
+        if (totalW > 0) {
+          for (let i = 0; i < 37; i++) pocketProbs[i] /= totalW;
+        } else {
+          pocketProbs.fill(1 / 37);
+        }
+
+        // Category-level multi-order Markov (Color, Dozens, Parity)
+        const nzHist = history.filter(x => x !== 0);
+        const catColor = getCategoryMultiMarkov(history, m => m.color, ["red", "black", "green"], { red: 18 / 37, black: 18 / 37, green: 1 / 37 });
+        const catDozen = getCategoryMultiMarkov(history, m => m.dozen, [0, 1, 2, 3], { 0: 1 / 37, 1: 12 / 37, 2: 12 / 37, 3: 12 / 37 });
+        const catParity = getCategoryMultiMarkov(nzHist, m => m.parity, ["even", "odd"], { even: 0.5, odd: 0.5 });
+
+        const colorPrior = { red: 18 / 37, black: 18 / 37, green: 1 / 37 };
+        const dozenPrior = { 0: 1 / 37, 1: 12 / 37, 2: 12 / 37, 3: 12 / 37 };
+        const parityPrior = { even: 0.5, odd: 0.5, zero: 1 };
+
+        const combined = new Array(37);
+        for (let i = 0; i < 37; i++) {
+          const m = POCKETS[i];
+          const cMult = Math.max(0.3, catColor[m.color] / colorPrior[m.color]);
+          const dMult = Math.max(0.3, catDozen[m.dozen] / dozenPrior[m.dozen]);
+          const pMult = m.parity === "zero" ? 1 : Math.max(0.3, catParity[m.parity] / parityPrior[m.parity]);
+          combined[i] = pocketProbs[i] * Math.pow(cMult * dMult * pMult, 0.55);
+        }
+        return normalizeProbs(combined);
+      }
+
+      // -------------------------------------------------------------------------
+      // MODEL 2: Exponentially Weighted Moving Average (EWMA / Time-Decay)
+      // -------------------------------------------------------------------------
+      function modelEWMA(history) {
+        const n = history.length;
+        if (n === 0) return new Array(37).fill(1 / 37);
+
+        // Decay 0.88 focuses strongly on the most recent 15-20 spins
+        const decay = 0.88;
+        const ewmaPocket = new Array(37).fill(0);
+        const ewmaColor = { red: 0, black: 0, green: 0 };
+        const ewmaDozen = [0, 0, 0, 0];
+        const ewmaCol = [0, 0, 0, 0];
+        let ewmaEven = 0, ewmaOdd = 0, totalW = 0, nzW = 0;
+
+        for (let i = 0; i < n; i++) {
+          const num = history[i];
+          const m = POCKETS[num];
+          const w = Math.pow(decay, n - 1 - i);
+          ewmaPocket[num] += w;
+          totalW += w;
+          ewmaColor[m.color] += w;
+          ewmaDozen[m.dozen] += w;
+          ewmaCol[m.column] += w;
+          if (m.parity === "even") { ewmaEven += w; nzW += w; }
+          else if (m.parity === "odd") { ewmaOdd += w; nzW += w; }
+        }
+
+        const alphaP = 16;
+        const alphaC = 8;
+        const pColor = {
+          red: (ewmaColor.red + alphaC * (18 / 37)) / (totalW + alphaC),
+          black: (ewmaColor.black + alphaC * (18 / 37)) / (totalW + alphaC),
+          green: (ewmaColor.green + alphaC * (1 / 37)) / (totalW + alphaC)
+        };
+        const pEven = nzW > 0 ? (ewmaEven + alphaC * 0.5) / (nzW + alphaC) : 0.5;
+        const pOdd = nzW > 0 ? (ewmaOdd + alphaC * 0.5) / (nzW + alphaC) : 0.5;
+
+        const out = new Array(37);
+        for (let i = 0; i < 37; i++) {
+          const m = POCKETS[i];
+          const pPock = (ewmaPocket[i] + alphaP / 37) / (totalW + alphaP);
+          const cMult = pColor[m.color] / (m.color === "green" ? 1 / 37 : 18 / 37);
+          const dMult = ((ewmaDozen[m.dozen] + alphaC * (m.dozen === 0 ? 1 / 37 : 12 / 37)) / (totalW + alphaC)) / (m.dozen === 0 ? 1 / 37 : 12 / 37);
+          const colMult = ((ewmaCol[m.column] + alphaC * (m.column === 0 ? 1 / 37 : 12 / 37)) / (totalW + alphaC)) / (m.column === 0 ? 1 / 37 : 12 / 37);
+          const parMult = m.parity === "zero" ? 1 : ((m.parity === "even" ? pEven : pOdd) / 0.5);
+          out[i] = pPock * Math.pow(cMult * dMult * colMult * parMult, 0.55);
+        }
+        return normalizeProbs(out);
+      }
+
+      // -------------------------------------------------------------------------
+      // MODEL 3: LCG & Modulo Cycle Detection ((a * X + c) mod 37 & step deltas)
+      // -------------------------------------------------------------------------
+      function modelModuloCycle(history) {
+        const n = history.length;
+        if (n < 3) return new Array(37).fill(1 / 37);
+
+        const last = history[n - 1];
+        const deltaWeights = new Array(37).fill(0);
+        let totalDW = 0;
+
+        // 1) Consecutive modular step-size detection (delta = (x_t - x_{t-1}) mod 37)
+        const deltas = [];
+        for (let i = 1; i < n; i++) {
+          const d = (history[i] - history[i - 1] + 37) % 37;
+          deltas.push(d);
+          const w = Math.pow(0.92, n - 1 - i);
+          deltaWeights[d] += w;
+          totalDW += w;
+        }
+
+        const probs = new Array(37).fill(0);
+        const alphaD = 14;
+        for (let d = 0; d < 37; d++) {
+          const targetNum = (last + d) % 37;
+          probs[targetNum] += (deltaWeights[d] + alphaD / 37) / (totalDW + alphaD);
+        }
+
+        // 2) 2nd-order arithmetic progression (delta2 = delta_t - delta_{t-1} mod 37)
+        if (deltas.length >= 2) {
+          const d2Counts = new Array(37).fill(0);
+          let d2Total = 0;
+          for (let i = 1; i < deltas.length; i++) {
+            const d2 = (deltas[i] - deltas[i - 1] + 37) % 37;
+            const w = Math.pow(0.92, deltas.length - 1 - i);
+            d2Counts[d2] += w;
+            d2Total += w;
+          }
+          const lastDelta = deltas[deltas.length - 1];
+          for (let d2 = 0; d2 < 37; d2++) {
+            const predDelta = (lastDelta + d2) % 37;
+            const target = (last + predDelta) % 37;
+            const p2 = (d2Counts[d2] + 12 / 37) / (d2Total + 12);
+            probs[target] = 0.65 * probs[target] + 0.35 * p2;
+          }
+        }
+
+        // 3) LCG fit: solve (a * x + c) mod 37 over recent triples
+        const lcgHits = new Map();
+        const lookback = Math.min(n - 2, 24);
+        for (let i = n - lookback - 2; i < n - 2; i++) {
+          if (i < 0) continue;
+          const x0 = history[i], x1 = history[i + 1], x2 = history[i + 2];
+          const dx = (x1 - x0 + 37) % 37;
+          const dy = (x2 - x1 + 37) % 37;
+          if (dx === 0) continue;
+          const a = (dy * MOD37_INV[dx]) % 37;
+          const c = (x1 - (a * x0) % 37 + 37) % 37;
+          const key = `${a}:${c}`;
+          lcgHits.set(key, (lcgHits.get(key) || 0) + 1);
+        }
+
+        let bestLcg = null;
+        let bestCount = 0;
+        for (const [key, cnt] of lcgHits.entries()) {
+          if (cnt > bestCount) { bestCount = cnt; bestLcg = key; }
+        }
+        if (bestLcg && bestCount >= 2) {
+          const [aStr, cStr] = bestLcg.split(":");
+          const pred = (Number(aStr) * last + Number(cStr)) % 37;
+          const boost = Math.min(0.28, bestCount * 0.06);
+          for (let i = 0; i < 37; i++) probs[i] *= (1 - boost);
+          probs[pred] += boost;
+        }
+
+        return normalizeProbs(probs);
+      }
+
+      // -------------------------------------------------------------------------
+      // MODEL 4: Physical Wheel Sector & Neighbor Mapping (European Wheel Order)
+      // -------------------------------------------------------------------------
+      function modelWheelSector(history) {
+        const n = history.length;
+        if (n === 0) return new Array(37).fill(1 / 37);
+
+        const sectorWeights = { voisins: 0, tiers: 0, orphelins: 0 };
+        const wheelPocketHeat = new Array(37).fill(0);
+        const jumpWeights = new Array(37).fill(0);
+        let totalW = 0, jumpTotal = 0;
+
+        for (let i = 0; i < n; i++) {
+          const num = history[i];
+          const w = Math.pow(0.92, n - 1 - i);
+          totalW += w;
+          sectorWeights[getWheelSector(num)] += w;
+
+          // Physical neighbor kernel (+/- 2 pockets on European wheel)
+          const pos = WHEEL_POS[num];
+          const kernel = [
+            { off: 0, kw: 1.0 },
+            { off: 1, kw: 0.55 }, { off: -1, kw: 0.55 },
+            { off: 2, kw: 0.25 }, { off: -2, kw: 0.25 }
+          ];
+          for (const k of kernel) {
+            const nPos = (pos + k.off + 37) % 37;
+            wheelPocketHeat[WHEEL_ORDER[nPos]] += w * k.kw;
+          }
+
+          if (i > 0) {
+            const prevPos = WHEEL_POS[history[i - 1]];
+            const jump = (pos - prevPos + 37) % 37;
+            jumpWeights[jump] += w;
+            jumpTotal += w;
+          }
+        }
+
+        const sectorPriors = { voisins: 17 / 37, tiers: 12 / 37, orphelins: 8 / 37 };
+        const alphaS = 10;
+        const sectorMult = {};
+        for (const s of ["voisins", "tiers", "orphelins"]) {
+          const p = (sectorWeights[s] + alphaS * sectorPriors[s]) / (totalW + alphaS);
+          sectorMult[s] = p / sectorPriors[s];
+        }
+
+        const lastPos = WHEEL_POS[history[n - 1]];
+        const heatSum = wheelPocketHeat.reduce((a, b) => a + b, 0);
+        const out = new Array(37);
+
+        for (let i = 0; i < 37; i++) {
+          const pHeat = (wheelPocketHeat[i] + 12 / 37) / (heatSum + 12);
+          const pos = WHEEL_POS[i];
+          const jump = (pos - lastPos + 37) % 37;
+          const pJump = jumpTotal > 0 ? (jumpWeights[jump] + 12 / 37) / (jumpTotal + 12) : 1 / 37;
+          const sMult = sectorMult[getWheelSector(i)];
+          out[i] = (0.65 * pHeat + 0.35 * pJump) * Math.pow(sMult, 0.7);
+        }
+        return normalizeProbs(out);
+      }
+
+      // -------------------------------------------------------------------------
+      // MODEL 5: Dynamic Adaptive Weighting (Meta-Learner over Last 10 Spins)
+      // -------------------------------------------------------------------------
+      const MODELS = [
+        { key: "markov", name: "Multi-Order Markov", fn: modelMultiOrderMarkov },
+        { key: "ewma",   name: "EWMA Time-Decay",    fn: modelEWMA },
+        { key: "lcg",    name: "Modulo Cycle",       fn: modelModuloCycle },
+        { key: "wheel",  name: "Wheel Sector",       fn: modelWheelSector }
+      ];
+
+      function analyze(history) {
+        const N = history.length;
+        const pocketCounts = new Array(37).fill(0);
+        const lastSeen = new Array(37).fill(-1);
+        const colorCounts = { red: 0, black: 0, green: 0 };
+        const dozenCounts = [0, 0, 0, 0];
+        const colCounts = [0, 0, 0, 0];
+
+        for (let i = 0; i < N; i++) {
+          const num = history[i];
+          const m = POCKETS[num];
+          pocketCounts[num]++;
+          lastSeen[num] = i;
+          colorCounts[m.color]++;
+          dozenCounts[m.dozen]++;
+          colCounts[m.column]++;
+        }
+
+        // Backtest each of the 4 models over the last 10 spins
+        const scores = [0, 0, 0, 0];
+        const evalStart = Math.max(2, N - 10);
+        let evalCount = 0;
+        for (let t = evalStart; t < N; t++) {
+          const subHist = history.slice(0, t);
+          const actual = history[t];
+          const recWeight = Math.pow(0.92, N - 1 - t);
+          evalCount++;
+          for (let mIdx = 0; mIdx < MODELS.length; mIdx++) {
+            const pred = MODELS[mIdx].fn(subHist);
+            // Log-likelihood advantage over uniform 1/37
+            const llGain = Math.log(Math.max(1e-4, pred[actual])) - Math.log(1 / 37);
+            scores[mIdx] += recWeight * llGain;
+          }
+        }
+
+        // Convert backtest scores to adaptive weights via temperature-scaled softmax
+        let weights = [0.25, 0.25, 0.25, 0.25];
+        let activeLeader = "Balanced Ensemble";
+        if (evalCount > 0) {
+          const temp = 2.4;
+          const maxS = Math.max(...scores);
+          const expS = scores.map(s => Math.exp((s - maxS) * temp));
+          const sumExp = expS.reduce((a, b) => a + b, 0);
+          weights = expS.map(v => v / sumExp);
+
+          let bestIdx = 0;
+          for (let i = 1; i < weights.length; i++) {
+            if (weights[i] > weights[bestIdx]) bestIdx = i;
+          }
+          // Only declare a specific leader if it meaningfully leads uniform 0.25
+          if (weights[bestIdx] > 0.265) {
+            activeLeader = `${MODELS[bestIdx].name} (${(weights[bestIdx] * 100).toFixed(0)}%)`;
+          }
+        }
+
+        // Run all 4 models on full history & blend with adaptive weights
+        const modelPreds = MODELS.map(m => m.fn(history));
+        const probsRaw = new Array(37).fill(0);
+        for (let mIdx = 0; mIdx < MODELS.length; mIdx++) {
+          for (let i = 0; i < 37; i++) {
+            probsRaw[i] += weights[mIdx] * modelPreds[mIdx][i];
+          }
+        }
+        const probs = normalizeProbs(probsRaw);
+
+        // Aggregate exact outside bet probabilities
+        const outside = {
+          red: 0, black: 0,
+          even: 0, odd: 0,
+          low: 0, high: 0,
+          d1: 0, d2: 0, d3: 0,
+          c1: 0, c2: 0, c3: 0
+        };
+        for (let i = 1; i < 37; i++) {
+          const m = POCKETS[i];
+          const p = probs[i];
+          if (m.color === "red") outside.red += p;
+          else outside.black += p;
+          if (m.parity === "even") outside.even += p;
+          else outside.odd += p;
+          if (m.highLow === "low") outside.low += p;
+          else outside.high += p;
+          if (m.dozen === 1) outside.d1 += p;
+          else if (m.dozen === 2) outside.d2 += p;
+          else outside.d3 += p;
+          if (m.column === 1) outside.c1 += p;
+          else if (m.column === 2) outside.c2 += p;
+          else outside.c3 += p;
+        }
+
+        // Top 4 Hot / Due Numbers (tagged by strongest contributing model/signal)
+        const top4 = probs
+          .map((prob, num) => {
+            const miss = lastSeen[num] === -1 ? N : (N - 1 - lastSeen[num]);
+            let bestContrib = 0;
+            let bestTag = "Trending";
+            if (N > 0) {
+              const tags = ["Markov", "EWMA Hot", "Cycle", "Sector"];
+              for (let mIdx = 0; mIdx < MODELS.length; mIdx++) {
+                const c = weights[mIdx] * (modelPreds[mIdx][num] - 1 / 37);
+                if (c > bestContrib) { bestContrib = c; bestTag = tags[mIdx]; }
+              }
+              if (bestContrib <= 0.0004 && miss > 40) bestTag = "Due";
+            } else {
+              bestTag = "Baseline";
+            }
+            return { num, prob, color: POCKETS[num].color, tag: bestTag };
+          })
+          .sort((a, b) => b.prob - a.prob)
+          .slice(0, 4);
+
+        // RNG Status (Simple 3-tier classification)
+        const runsInfo = runsZ(history);
+        let rngTier = "normal";
+        let rngLabel = "Random / Normal";
+        if (N > 0) {
+          const pPocket = chiSquareP(pocketCounts, new Array(37).fill(1 / 37), N);
+          const pColor = chiSquareP([colorCounts.red, colorCounts.black, colorCounts.green], [18 / 37, 18 / 37, 1 / 37], N);
+          const pDozen = chiSquareP([dozenCounts[1], dozenCounts[2], dozenCounts[3], dozenCounts[0]], [12 / 37, 12 / 37, 12 / 37, 1 / 37], N);
+          const pCol = chiSquareP([colCounts[1], colCounts[2], colCounts[3], colCounts[0]], [12 / 37, 12 / 37, 12 / 37, 1 / 37], N);
+          const pList = [
+            { p: pPocket, w: 0.30 },
+            { p: pColor, w: 0.22 },
+            { p: pDozen, w: 0.18 },
+            { p: pCol, w: 0.18 },
+            { p: runsInfo.p, w: 0.12 }
+          ];
+          const minP = Math.min(pPocket, pColor, pDozen, pCol, runsInfo.p);
+          const compP = Math.exp(pList.reduce((acc, it) => acc + it.w * Math.log(Math.max(it.p, 1e-9)), 0));
+          const score = 100 * (0.65 * Math.pow(compP, 0.45) + 0.35 * Math.pow(minP, 0.35));
+
+          if (N >= 15) {
+            if (score < 35) {
+              rngTier = "broken";
+              rngLabel = "Strong Pattern / Broken RNG";
+            } else if (score < 62) {
+              rngTier = "slight";
+              rngLabel = "Slight Bias Detected";
+            }
+          }
+        }
+
+        return { N, outside, top4, rngTier, rngLabel, activeLeader };
+      }
+
+      // =========================================================================
+      // STATE & DOM
+      // =========================================================================
+      const CHIPS_KEY = "roulette_total_chips_v1";
+      let spinHistory = [];
+      let totalChips = 100;
+      let chipsConfigured = false;
+      try {
+        const saved = JSON.parse(localStorage.getItem(STORAGE_KEY) || "[]");
+        if (Array.isArray(saved) && saved.every(n => Number.isInteger(n) && n >= 0 && n <= 36)) {
+          spinHistory = saved;
+        }
+        const savedChips = localStorage.getItem(CHIPS_KEY);
+        if (savedChips !== null && /^\d+$/.test(savedChips) && Number(savedChips) > 0) {
+          totalChips = Number(savedChips);
+          chipsConfigured = true;
+        }
+      } catch (_) {
+        spinHistory = [];
+      }
+
+      const el = {
+        form: document.getElementById("spinForm"),
+        input: document.getElementById("numberInput"),
+        colorDot: document.getElementById("inputColorDot"),
+        chipsBtn: document.getElementById("chipsBtn"),
+        chipsModal: document.getElementById("chipsModal"),
+        chipsForm: document.getElementById("chipsForm"),
+        chipsInput: document.getElementById("chipsInput"),
+        undoBtn: document.getElementById("undoBtn"),
+        clearBtn: document.getElementById("clearBtn"),
+        historyStrip: document.getElementById("historyStrip"),
+        table: document.getElementById("rouletteTable"),
+        bestBetsList: document.getElementById("bestBetsList"),
+        top4Grid: document.getElementById("top4Grid"),
+        rngStatusPill: document.getElementById("rngStatusPill"),
+        totalSpinsValue: document.getElementById("totalSpinsValue"),
+        rngNote: document.getElementById("rngNote"),
+        rngLeader: document.getElementById("rngLeader"),
+        wheelZoneBar: document.getElementById("wheelZoneBar"),
+        insideComboBar: document.getElementById("insideComboBar"),
+        bankrollLine: document.getElementById("bankrollLine")
+      };
+
+      const pocketButtons = new Array(37);
+      const outsideBoxes = {};
+      let usePythonBackend = window.location.protocol.startsWith("http");
+
+      async function setChipsCount(chips) {
+        totalChips = Math.max(1, Math.round(chips));
+        chipsConfigured = true;
+        try { localStorage.setItem(CHIPS_KEY, String(totalChips)); } catch (_) {}
+        el.chipsBtn.textContent = `Chips: ${totalChips}`;
+        if (usePythonBackend) {
+          try {
+            const state = await apiPost("/api/chips", { chips: totalChips });
+            render(state);
+            focusInput();
+            return;
+          } catch (_) {
+            usePythonBackend = false;
+          }
+        }
+        render();
+        focusInput();
+      }
+
+      function focusInput() {
+        if (!el.chipsModal.open) {
+          el.input.focus({ preventScroll: true });
+        }
+      }
+
+      function saveHistory() {
+        try {
+          localStorage.setItem(STORAGE_KEY, JSON.stringify(spinHistory));
+        } catch (_) {}
+      }
+
+      async function apiPost(endpoint, payload = {}) {
+        const resp = await fetch(endpoint, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(payload)
+        });
+        if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+        return resp.json();
+      }
+
+      async function addSpin(num) {
+        if (usePythonBackend) {
+          try {
+            const state = await apiPost("/api/spin", { number: num });
+            spinHistory = state.history;
+            saveHistory();
+            render(state);
+            focusInput();
+            return;
+          } catch (_) {
+            usePythonBackend = false;
+          }
+        }
+        spinHistory.push(num);
+        saveHistory();
+        render();
+        focusInput();
+      }
+
+      async function handleUndo() {
+        if (usePythonBackend) {
+          try {
+            const state = await apiPost("/api/undo");
+            spinHistory = state.history;
+            saveHistory();
+            render(state);
+            focusInput();
+            return;
+          } catch (_) {
+            usePythonBackend = false;
+          }
+        }
+        if (spinHistory.length > 0) {
+          spinHistory.pop();
+          saveHistory();
+          render();
+        }
+        focusInput();
+      }
+
+      async function handleClear() {
+        if (usePythonBackend) {
+          try {
+            const state = await apiPost("/api/clear");
+            spinHistory = state.history;
+            saveHistory();
+            render(state);
+            focusInput();
+            return;
+          } catch (_) {
+            usePythonBackend = false;
+          }
+        }
+        if (spinHistory.length > 0) {
+          spinHistory = [];
+          saveHistory();
+          render();
+        }
+        focusInput();
+      }
+
+      function buildTable() {
+        el.table.innerHTML = "";
+
+        // 0 (far left, spanning 3 rows)
+        const zeroBtn = document.createElement("button");
+        zeroBtn.type = "button";
+        zeroBtn.className = "pocket-btn zero";
+        zeroBtn.textContent = "0";
+        zeroBtn.setAttribute("aria-label", "0 Green");
+        zeroBtn.addEventListener("click", () => addSpin(0));
+        el.table.appendChild(zeroBtn);
+        pocketButtons[0] = zeroBtn;
+
+        // 1-36 (Top: 3,6..36 | Middle: 2,5..35 | Bottom: 1,4..34) + Right "2 to 1" Column boxes
+        for (let rowOffset = 3; rowOffset >= 1; rowOffset--) {
+          const gridRow = 4 - rowOffset;
+          for (let col = 0; col < 12; col++) {
+            const num = col * 3 + rowOffset;
+            const color = getColor(num);
+            const btn = document.createElement("button");
+            btn.type = "button";
+            btn.className = `pocket-btn ${color}`;
+            btn.style.gridColumn = String(col + 2);
+            btn.style.gridRow = String(gridRow);
+            btn.textContent = String(num);
+            btn.setAttribute("aria-label", `${num} ${color}`);
+            btn.addEventListener("click", () => addSpin(num));
+            el.table.appendChild(btn);
+            pocketButtons[num] = btn;
+          }
+
+          const colKey = `c${rowOffset}`;
+          const colBox = document.createElement("div");
+          colBox.className = "outside-box";
+          colBox.style.gridColumn = "14";
+          colBox.style.gridRow = String(gridRow);
+          colBox.innerHTML = `<span class="outside-name">2 to 1</span><span class="outside-pct tabular">32.4%</span>`;
+          el.table.appendChild(colBox);
+          outsideBoxes[colKey] = colBox;
+        }
+
+        // Row 4: Dozens (1st 12, 2nd 12, 3rd 12)
+        const dozens = [
+          { key: "d1", label: "1st 12", colStart: 2 },
+          { key: "d2", label: "2nd 12", colStart: 6 },
+          { key: "d3", label: "3rd 12", colStart: 10 }
+        ];
+        for (const d of dozens) {
+          const box = document.createElement("div");
+          box.className = "outside-box";
+          box.style.gridColumn = `${d.colStart} / ${d.colStart + 4}`;
+          box.style.gridRow = "4";
+          box.innerHTML = `<span class="outside-name">${d.label}</span><span class="outside-pct tabular">32.4%</span>`;
+          el.table.appendChild(box);
+          outsideBoxes[d.key] = box;
+        }
+
+        // Row 5: Bottom Outside Bets (1-18, Even, Red, Black, Odd, 19-36)
+        const bottomBets = [
+          { key: "low", label: "1–18", colStart: 2 },
+          { key: "even", label: "Even", colStart: 4 },
+          { key: "red", label: `<span class="diamond red" aria-hidden="true"></span>Red`, colStart: 6 },
+          { key: "black", label: `<span class="diamond black" aria-hidden="true"></span>Black`, colStart: 8 },
+          { key: "odd", label: "Odd", colStart: 10 },
+          { key: "high", label: "19–36", colStart: 12 }
+        ];
+        for (const b of bottomBets) {
+          const box = document.createElement("div");
+          box.className = "outside-box";
+          box.style.gridColumn = `${b.colStart} / ${b.colStart + 2}`;
+          box.style.gridRow = "5";
+          box.innerHTML = `<span class="outside-name">${b.label}</span><span class="outside-pct tabular">48.6%</span>`;
+          el.table.appendChild(box);
+          outsideBoxes[b.key] = box;
+        }
+      }
+
+      function updateColorPreview(val) {
+        const t = val.trim();
+        if (/^\d+$/.test(t)) {
+          const n = Number(t);
+          if (n >= 0 && n <= 36) {
+            el.colorDot.className = `input-color-badge ${getColor(n)}`;
+            return;
+          }
+        }
+        el.colorDot.className = "input-color-badge";
+      }
+
+      function render(serverState = null) {
+        const res = serverState || analyze(spinHistory);
+        const { N, outside, top4, rngTier, rngLabel, activeLeader } = res;
+
+        el.undoBtn.disabled = N === 0;
+        el.clearBtn.disabled = N === 0;
+        el.totalSpinsValue.textContent = String(N);
+
+        // Last 20 History Strip (newest on left)
+        if (N === 0) {
+          el.historyStrip.innerHTML = `<span class="history-empty">Type a number (0–36) or click any pocket on the table below.</span>`;
+        } else {
+          const frag = document.createDocumentFragment();
+          const start = Math.max(0, N - 20);
+          for (let i = N - 1; i >= start; i--) {
+            const num = spinHistory[i];
+            const circle = document.createElement("div");
+            circle.className = `hist-circle ${getColor(num)}${i === N - 1 ? " newest" : ""}`;
+            circle.textContent = String(num);
+            frag.appendChild(circle);
+          }
+          el.historyStrip.innerHTML = "";
+          el.historyStrip.appendChild(frag);
+        }
+
+        // Table Pocket Highlights (Last hit + Top 4)
+        const lastHit = N > 0 ? spinHistory[N - 1] : -1;
+        const hotSet = new Set(N > 0 ? top4.map(x => x.num) : []);
+        for (let i = 0; i < 37; i++) {
+          pocketButtons[i].classList.toggle("last-hit", i === lastHit);
+          pocketButtons[i].classList.toggle("hot-pick", hotSet.has(i));
+        }
+
+        const curChips = serverState && serverState.bankroll ? serverState.bankroll.chips : totalChips;
+        el.chipsBtn.textContent = `Chips: ${curChips}`;
+
+        // Rank all 12 outside bets using R:R, Expected Value (EV), and Fractional Kelly (0.25x)
+        let rankedBets;
+        if (serverState && Array.isArray(serverState.rankedBets)) {
+          rankedBets = serverState.rankedBets;
+        } else {
+          const betMeta = [
+            { key: "red",   label: "RED",              prob: outside.red,   b: 1 },
+            { key: "black", label: "BLACK",            prob: outside.black, b: 1 },
+            { key: "even",  label: "EVEN",             prob: outside.even,  b: 1 },
+            { key: "odd",   label: "ODD",              prob: outside.odd,   b: 1 },
+            { key: "low",   label: "LOW (1–18)",       prob: outside.low,   b: 1 },
+            { key: "high",  label: "HIGH (19–36)",     prob: outside.high,  b: 1 },
+            { key: "d1",    label: "1st Dozen (1–12)", prob: outside.d1,    b: 2 },
+            { key: "d2",    label: "2nd Dozen (13–24)",prob: outside.d2,    b: 2 },
+            { key: "d3",    label: "3rd Dozen (25–36)",prob: outside.d3,    b: 2 },
+            { key: "c1",    label: "Col 1 (2 to 1)",   prob: outside.c1,    b: 2 },
+            { key: "c2",    label: "Col 2 (2 to 1)",   prob: outside.c2,    b: 2 },
+            { key: "c3",    label: "Col 3 (2 to 1)",   prob: outside.c3,    b: 2 }
+          ];
+          rankedBets = betMeta.map(item => {
+            const p0 = item.b === 1 ? (18 / 37) : (12 / 37);
+            const se = Math.sqrt((p0 * (1 - p0)) / Math.max(1, N));
+            const zScore = N > 0 && se > 0 ? (item.prob - p0) / se : 0;
+            const ev = item.prob * (item.b + 1) - 1;
+            const kellyPct = Math.min(8, Math.max(0, (ev / item.b) * 0.25 * 100));
+            const chips = (N >= 30 && ev >= 0.015 && zScore >= 2.0 && curChips > 0)
+              ? Math.max(1, Math.min(curChips, Math.round(curChips * (kellyPct / 100))))
+              : 0;
+            return { ...item, rr: `${item.b}:1`, ev, evPct: ev * 100, zScore, kellyPct, chips };
+          }).sort((a, b) => (b.kellyPct - a.kellyPct) || (b.ev - a.ev));
+        }
+
+        const shouldSkip = serverState
+          ? Boolean(serverState.shouldSkip)
+          : (N < 30 || !rankedBets[0] || rankedBets[0].ev < 0.015 || rankedBets[0].zScore < 2.0);
+        const skipReason = serverState && serverState.skipReason
+          ? serverState.skipReason
+          : (N < 30
+              ? `WAIT / NO BET — Need 30+ spins (${N}/30)`
+              : (!rankedBets[0] || rankedBets[0].ev < 0.015
+                  ? `SKIP / NO BET — Best EV (${rankedBets[0] ? rankedBets[0].evPct.toFixed(1) : "0.0"}%) below +1.5%`
+                  : `SKIP / NO BET — Not significant (Z=${rankedBets[0].zScore.toFixed(2)} < 2.0)`));
+
+        const top2Keys = new Set(N > 0 && !shouldSkip ? rankedBets.slice(0, 2).map(b => b.key) : []);
+
+        for (const b of rankedBets) {
+          const box = outsideBoxes[b.key];
+          if (box) {
+            box.querySelector(".outside-pct").textContent = `${(b.prob * 100).toFixed(1)}%`;
+            box.classList.toggle("highlight-bet", top2Keys.has(b.key));
+          }
+        }
+
+        // Card 1: Best Outside Bets (R:R + EV + Kelly + Confidence Gate)
+        if (N === 0) {
+          el.bestBetsList.innerHTML = `
+            <div class="best-bet-item" style="border-color: var(--border);">
+              <div class="best-bet-row">
+                <span class="best-bet-name">Waiting for spins…</span>
+                <span class="best-bet-pct tabular" style="color:var(--text-dim);">—</span>
+              </div>
+              <div class="best-bet-bar-track"><div class="best-bet-bar-fill" style="width:0%"></div></div>
+            </div>
+          `;
+        } else {
+          const skipHtml = shouldSkip ? `<div class="skip-banner tabular">${skipReason}</div>` : "";
+          const cardsHtml = rankedBets.slice(0, shouldSkip ? 1 : 2).map(b => {
+            const pct = (b.prob * 100).toFixed(1);
+            const evSign = b.evPct >= 0 ? "+" : "";
+            const evColor = b.evPct > 1.5 ? "#34d399" : b.evPct >= 0 ? "#fcd34d" : "#fda4af";
+            const betChips = Number(b.chips || 0);
+            const chipBadge = betChips > 0
+              ? `<span class="chip-pill">Put ${betChips} chip${betChips > 1 ? "s" : ""}</span>`
+              : `<span class="chip-pill zero">0 chips</span>`;
+            return `
+              <div class="best-bet-item" style="${shouldSkip ? "opacity:0.78;border-color:var(--border);" : ""}">
+                <div class="best-bet-row">
+                  <span class="best-bet-name">${b.label}</span>
+                  <span class="best-bet-pct tabular" style="color:${evColor};">${pct}%</span>
+                </div>
+                <div class="best-bet-meta tabular">
+                  <span>R:R ${b.rr} &bull; EV <strong style="color:${evColor};">${evSign}${b.evPct.toFixed(1)}%</strong></span>
+                  ${chipBadge}
+                </div>
+                <div class="best-bet-bar-track">
+                  <div class="best-bet-bar-fill" style="width:${Math.min(100, b.prob * 100).toFixed(1)}%"></div>
+                </div>
+              </div>
+            `;
+          }).join("");
+          el.bestBetsList.innerHTML = skipHtml + cardsHtml;
+        }
+
+        // Card 2: Top 4 Hot / Due Numbers + Best 5-Number Wheel Zone
+        el.top4Grid.innerHTML = top4.map(item => `
+          <div class="top4-item">
+            <div class="top4-ball ${item.color}">${item.num}</div>
+            <div class="top4-info">
+              <span class="top4-pct tabular">${(item.prob * 100).toFixed(1)}%</span>
+              <span class="top4-tag">${N === 0 ? "Baseline" : item.tag}</span>
+            </div>
+          </div>
+        `).join("");
+
+        if (serverState && serverState.wheelZone) {
+          const wz = serverState.wheelZone;
+          const zoneChipStr = wz.totalChips > 0
+            ? `Put ${wz.chipsPerNum} chip/num (${wz.totalChips} total)`
+            : "0 chips (Skip)";
+          el.wheelZoneBar.innerHTML = `
+            <span>Zone [${wz.numbers.join(", ")}] &bull; <strong>${zoneChipStr}</strong></span>
+            <span>P=${(wz.prob * 100).toFixed(1)}% &bull; R:R ${wz.rr} &bull; EV ${wz.evPct >= 0 ? "+" : ""}${wz.evPct.toFixed(1)}%</span>
+          `;
+        } else {
+          el.wheelZoneBar.textContent = "Wheel Zone (5 Neighbors, R:R 6.2:1): Run via main.py for full tracking";
+        }
+
+        if (serverState && serverState.insideCombo) {
+          const ic = serverState.insideCombo;
+          const icChips = ic.chips > 0 ? `Put ${ic.chips} chip${ic.chips > 1 ? "s" : ""}` : "0 chips (Skip)";
+          el.insideComboBar.innerHTML = `
+            <span>${ic.type} [${ic.numbers.join(", ")}] &bull; <strong>${icChips}</strong></span>
+            <span>P=${(ic.prob * 100).toFixed(1)}% &bull; R:R ${ic.rr} &bull; EV ${ic.evPct >= 0 ? "+" : ""}${ic.evPct.toFixed(1)}%</span>
+          `;
+        } else {
+          el.insideComboBar.textContent = "Inside Combo (Split/Street/Corner): Run via main.py";
+        }
+
+        // Card 3: Simple RNG Status + Virtual Chip Bankroll + Win Rate + Active Leader
+        el.rngStatusPill.textContent = rngLabel;
+        el.rngStatusPill.className = `rng-status-pill ${
+          rngTier === "broken" ? "rng-broken" : rngTier === "slight" ? "rng-slight" : "rng-normal"
+        }`;
+        if (N < 30) {
+          el.rngNote.textContent = `Early sample (${N} / 30 spins) — status sharpens at 30+ spins.`;
+        } else if (rngTier === "normal") {
+          el.rngNote.textContent = "Wheel outcomes fall within normal expected odds.";
+        } else if (rngTier === "slight") {
+          el.rngNote.textContent = "Moderate skew noticed in recent outcomes.";
+        } else {
+          el.rngNote.textContent = "Strong deviation from fair roulette distribution!";
+        }
+
+        if (serverState && serverState.bankroll) {
+          const br = serverState.bankroll;
+          const roiSign = br.roiPct >= 0 ? "+" : "";
+          const winRate = br.betsPlaced > 0 ? ((br.betsWon / br.betsPlaced) * 100).toFixed(1) : "0.0";
+          el.bankrollLine.textContent =
+            `Chips: ${br.chips}/${br.startingChips} (${roiSign}${br.roiPct.toFixed(1)}%) · Bets: ${br.betsWon}/${br.betsPlaced} (${winRate}%) · MaxDD: ${br.maxDrawdownPct.toFixed(1)}%`;
+          el.bankrollLine.style.color = br.roiPct >= 0 ? "#34d399" : "#fda4af";
+        } else {
+          el.bankrollLine.textContent = `Chips: ${totalChips} / ${totalChips} (0.0%)`;
+        }
+
+        const driftTag = serverState && serverState.driftDetected ? " · Drift Reset!" : "";
+        el.rngLeader.textContent = serverState
+          ? `Python ML Leader: ${activeLeader}${driftTag}`
+          : `Active Leader: ${activeLeader}`;
+      }
+
+      // =========================================================================
+      // EVENTS & AUTO-FOCUS HANDLING
+      // =========================================================================
+      el.input.addEventListener("input", e => updateColorPreview(e.target.value));
+
+      el.form.addEventListener("submit", e => {
+        e.preventDefault();
+        const raw = el.input.value.trim();
+        if (/^\d+$/.test(raw)) {
+          const num = Number(raw);
+          if (num >= 0 && num <= 36) {
+            el.input.value = "";
+            updateColorPreview("");
+            addSpin(num);
+            return;
+          }
+        }
+        el.input.select();
+        focusInput();
+      });
+
+      el.chipsBtn.addEventListener("click", () => {
+        el.chipsInput.value = String(totalChips);
+        el.chipsModal.showModal();
+        el.chipsInput.select();
+      });
+
+      el.chipsForm.addEventListener("submit", e => {
+        e.preventDefault();
+        const val = Number(el.chipsInput.value);
+        if (Number.isFinite(val) && val >= 1) {
+          el.chipsModal.close();
+          setChipsCount(val);
+        }
+      });
+
+      el.undoBtn.addEventListener("click", handleUndo);
+
+      el.clearBtn.addEventListener("click", handleClear);
+
+      // Keep keyboard flow seamless: typing digits anywhere focuses input; Ctrl+Z undoes
+      document.addEventListener("keydown", e => {
+        if (el.chipsModal.open) return;
+        if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "z") {
+          if (spinHistory.length > 0) {
+            e.preventDefault();
+            handleUndo();
+          }
+          return;
+        }
+        if (!e.ctrlKey && !e.metaKey && !e.altKey && /^[0-9]$/.test(e.key) && document.activeElement !== el.input) {
+          focusInput();
+        }
+      });
+
+      // Clicking outside buttons keeps input focused
+      document.addEventListener("click", e => {
+        if (!el.chipsModal.open && !e.target.closest("button, input, dialog")) {
+          focusInput();
+        }
+      });
+
+      buildTable();
+      if (usePythonBackend) {
+        fetch("/api/state")
+          .then(r => (r.ok ? r.json() : Promise.reject()))
+          .then(async state => {
+            spinHistory = state.history;
+            if (chipsConfigured && state.totalChips !== totalChips) {
+              const synced = await apiPost("/api/chips", { chips: totalChips });
+              render(synced);
+            } else {
+              render(state);
+            }
+          })
+          .catch(() => {
+            usePythonBackend = false;
+            render();
+          });
+      } else {
+        render();
+      }
+
+      if (!chipsConfigured) {
+        el.chipsInput.value = String(totalChips);
+        el.chipsModal.showModal();
+        el.chipsInput.select();
+      } else {
+        focusInput();
+      }
+    })();
+  </script>
+</body>
+</html>
