@@ -147,6 +147,7 @@ class BackendController:
             "skipReason": pred["skip_reason"],
             "wheelZone": pred["wheel_zone"],
             "insideCombo": pred["inside_combo"],
+            "betPortfolio": pred["portfolio"],
             "bankroll": br_stats,
             "totalChips": self.advisor.total_chips,
             "top4": top4,

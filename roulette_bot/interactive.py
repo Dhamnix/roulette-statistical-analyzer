@@ -434,6 +434,119 @@ class InteractiveRouletteAdvisor:
         assert best is not None
         return best
 
+    def _build_bet_portfolio(
+        self,
+        final_probs: np.ndarray,
+        outside_ranked: List[Dict[str, Any]],
+        wheel_zone: Dict[str, Any],
+        inside_combo: Dict[str, Any],
+    ) -> Dict[str, Any]:
+        """Select a non-conflicting multi-bet portfolio across table & wheel spots."""
+        current_chips = max(0, int(round(self._bankroll_stack[-1]["bankroll"])))
+        selected: List[Dict[str, Any]] = []
+        opposites = {
+            "red": "black", "black": "red",
+            "even": "odd", "odd": "even",
+            "low": "high", "high": "low",
+        }
+        chosen_outside_keys: set[str] = set()
+        picked_1to1 = 0
+        picked_dozen = 0
+        picked_col = 0
+
+        for b in outside_ranked:
+            if b["chips"] <= 0:
+                continue
+            key = b["key"]
+            if opposites.get(key) in chosen_outside_keys:
+                continue
+            if b["b"] == 1.0:
+                if picked_1to1 >= 1:
+                    continue
+                picked_1to1 += 1
+            elif key.startswith("d"):
+                if picked_dozen >= 1:
+                    continue
+                picked_dozen += 1
+            elif key.startswith("c"):
+                if picked_col >= 1:
+                    continue
+                picked_col += 1
+
+            chosen_outside_keys.add(key)
+            selected.append({
+                "kind": "outside",
+                "key": key,
+                "label": b["label"],
+                "rr": b["rr"],
+                "b": b["b"],
+                "prob": b["prob"],
+                "evPct": b["evPct"],
+                "chips": b["chips"],
+                "chipsText": f"Put {b['chips']} chip{'s' if b['chips'] != 1 else ''}",
+                "numbers": [x for x in range(1, 37) if _check_outside_hit(key, x)],
+            })
+            if len(selected) >= 3:
+                break
+
+        if wheel_zone["totalChips"] > 0:
+            selected.append({
+                "kind": "wheel_zone",
+                "key": "wheel_zone",
+                "label": f"Zone [{', '.join(str(x) for x in wheel_zone['numbers'])}]",
+                "rr": wheel_zone["rr"],
+                "b": 6.2,
+                "prob": wheel_zone["prob"],
+                "evPct": wheel_zone["evPct"],
+                "chips": wheel_zone["totalChips"],
+                "chipsPerNum": wheel_zone["chipsPerNum"],
+                "chipsText": f"{wheel_zone['chipsPerNum']}/num ({wheel_zone['totalChips']} total)",
+                "numbers": list(wheel_zone["numbers"]),
+            })
+
+        if inside_combo["chips"] > 0:
+            selected.append({
+                "kind": "inside_combo",
+                "key": "inside_combo",
+                "label": f"{inside_combo['type']} [{', '.join(str(x) for x in inside_combo['numbers'])}]",
+                "rr": inside_combo["rr"],
+                "b": float(inside_combo["rr"].split(":")[0]),
+                "prob": inside_combo["prob"],
+                "evPct": inside_combo["evPct"],
+                "chips": inside_combo["chips"],
+                "chipsText": f"Put {inside_combo['chips']} chip{'s' if inside_combo['chips'] != 1 else ''}",
+                "numbers": list(inside_combo["numbers"]),
+            })
+
+        # Enforce total per-spin risk cap (max 15% of current chips across all simultaneous bets)
+        max_spin_chips = max(1, int(round(current_chips * 0.15))) if current_chips > 0 else 0
+        total_chips = sum(item["chips"] for item in selected)
+        if total_chips > max_spin_chips and max_spin_chips > 0:
+            scale = max_spin_chips / total_chips
+            for item in selected:
+                if item["kind"] == "wheel_zone":
+                    per_num = max(1, int(item["chipsPerNum"] * scale))
+                    item["chipsPerNum"] = per_num
+                    item["chips"] = per_num * 5
+                    item["chipsText"] = f"{per_num}/num ({item['chips']} total)"
+                else:
+                    item["chips"] = max(1, int(round(item["chips"] * scale)))
+                    item["chipsText"] = f"Put {item['chips']} chip{'s' if item['chips'] != 1 else ''}"
+            total_chips = sum(item["chips"] for item in selected)
+
+        covered_nums: set[int] = set()
+        for item in selected:
+            covered_nums.update(item["numbers"])
+        coverage_pct = sum(float(final_probs[x]) for x in covered_nums) * 100.0 if covered_nums else 0.0
+
+        return {
+            "bets": selected,
+            "totalChips": total_chips,
+            "spotCount": len(selected),
+            "coveredNumbers": sorted(covered_nums),
+            "coveragePct": round(coverage_pct, 1),
+        }
+
     def predict_next(self, now_ms: Optional[int] = None, user_bets: Optional[List[Any]] = None) -> Dict[str, Any]:
         """Run Online ML + 4 Ensemble models, compute R:R/EV/Kelly, Wheel Zone, Inside Combo, and Gate."""
         ts_ms = now_ms if now_ms is not None else int(time.time() * 1000)
@@ -491,6 +604,7 @@ class InteractiveRouletteAdvisor:
         outside_ranked = self._compute_outside_ev(final_probs)
         wheel_zone = self._compute_best_wheel_zone(final_probs)
         inside_combo = self._compute_best_inside_combo(final_probs)
+        portfolio = self._build_bet_portfolio(final_probs, outside_ranked, wheel_zone, inside_combo)
 
         best_bet = outside_ranked[0] if outside_ranked else None
         best_ev = best_bet["ev"] if best_bet else -1.0
@@ -504,12 +618,12 @@ class InteractiveRouletteAdvisor:
         elif stop_loss_hit:
             should_skip = True
             skip_reason = f"PAUSE / STOP-LOSS — Session ROI ({br_stats['roiPct']:+.1f}%) below {self.MAX_SESSION_LOSS_PCT:.0f}%"
-        elif best_ev < self.MIN_EV_EDGE:
+        elif portfolio["spotCount"] == 0:
             should_skip = True
-            skip_reason = f"SKIP / NO BET — Best EV ({best_ev * 100:+.1f}%) below +1.5%"
-        elif best_z < self.MIN_Z_SCORE:
-            should_skip = True
-            skip_reason = f"SKIP / NO BET — Not statistically significant (Z={best_z:.2f} < {self.MIN_Z_SCORE:.1f})"
+            if best_ev < self.MIN_EV_EDGE:
+                skip_reason = f"SKIP / NO BET — Best EV ({best_ev * 100:+.1f}%) below +1.5%"
+            else:
+                skip_reason = f"SKIP / NO BET — Not statistically significant (Z={best_z:.2f} < {self.MIN_Z_SCORE:.1f})"
         else:
             should_skip = False
             skip_reason = ""
@@ -519,6 +633,7 @@ class InteractiveRouletteAdvisor:
             "outside_ranked": outside_ranked,
             "wheel_zone": wheel_zone,
             "inside_combo": inside_combo,
+            "portfolio": portfolio,
             "should_skip": should_skip,
             "skip_reason": skip_reason,
             "leader": leader,
@@ -526,26 +641,43 @@ class InteractiveRouletteAdvisor:
         }
 
     def record_outcome(self, actual_number: int, pred_bundle: Dict[str, Any], cycle_number: int) -> None:
-        """Learn from outcome, settle virtual bankroll, check PRNG, and log to SQLite/CSV."""
+        """Learn from outcome, settle entire multi-bet portfolio on bankroll, check PRNG, and log."""
         now_ms = int(time.time() * 1000)
         last_probs: np.ndarray = pred_bundle["probs"]
         last_features: np.ndarray = pred_bundle["features"]
-        outside_ranked: List[Dict[str, Any]] = pred_bundle["outside_ranked"]
+        portfolio_bets: List[Dict[str, Any]] = pred_bundle.get("portfolio", {}).get("bets", [])
         should_skip: bool = pred_bundle["should_skip"]
 
-        # Settle virtual chip bankroll on previous recommendation if Confidence Gate passed
+        # Settle all simultaneous bets in the portfolio
         prev_br = self._bankroll_stack[-1]
         new_br = dict(prev_br)
-        if not should_skip and outside_ranked:
-            top_bet = outside_ranked[0]
-            stake_chips = int(top_bet.get("chips", 0))
-            if stake_chips > 0 and prev_br["bankroll"] >= stake_chips:
+        if not should_skip and portfolio_bets:
+            total_stake = sum(int(b["chips"]) for b in portfolio_bets)
+            if total_stake > 0 and prev_br["bankroll"] >= total_stake:
+                net_pnl = 0.0
+                for b in portfolio_bets:
+                    stake = int(b["chips"])
+                    if b["kind"] == "outside":
+                        if _check_outside_hit(b["key"], actual_number):
+                            net_pnl += stake * float(b["b"])
+                        else:
+                            net_pnl -= stake
+                    elif b["kind"] == "wheel_zone":
+                        per_num = int(b["chipsPerNum"])
+                        if actual_number in b["numbers"]:
+                            net_pnl += per_num * 35.0 - (4.0 * per_num)
+                        else:
+                            net_pnl -= stake
+                    elif b["kind"] == "inside_combo":
+                        if actual_number in b["numbers"]:
+                            net_pnl += stake * float(b["b"])
+                        else:
+                            net_pnl -= stake
+
                 new_br["bets_placed"] += 1
-                if _check_outside_hit(top_bet["key"], actual_number):
-                    new_br["bankroll"] = prev_br["bankroll"] + stake_chips * top_bet["b"]
+                if net_pnl > 0:
                     new_br["bets_won"] += 1
-                else:
-                    new_br["bankroll"] = max(0.0, prev_br["bankroll"] - stake_chips)
+                new_br["bankroll"] = max(0.0, prev_br["bankroll"] + net_pnl)
                 new_br["peak"] = max(prev_br["peak"], new_br["bankroll"])
                 dd = ((new_br["peak"] - new_br["bankroll"]) / new_br["peak"]) * 100.0 if new_br["peak"] > 0 else 0.0
                 new_br["max_dd_pct"] = max(prev_br["max_dd_pct"], dd)

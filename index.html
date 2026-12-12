@@ -511,6 +511,36 @@
       color: var(--text-dim);
     }
 
+    .portfolio-summary {
+      padding: 10px 14px;
+      border-radius: var(--radius-sm);
+      background: rgba(16, 185, 129, 0.14);
+      border: 1px solid rgba(16, 185, 129, 0.45);
+      color: #6ee7b7;
+      font-size: 0.88rem;
+      font-weight: 800;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 8px;
+      flex-wrap: wrap;
+    }
+
+    .outside-bet-chips {
+      font-size: 0.72rem;
+      font-weight: 800;
+      color: #041a11;
+      background: #34d399;
+      padding: 1px 6px;
+      border-radius: 999px;
+      margin-top: 2px;
+      display: none;
+    }
+
+    .outside-box.highlight-bet .outside-bet-chips {
+      display: inline-block;
+    }
+
     .skip-banner {
       padding: 10px 14px;
       border-radius: var(--radius-sm);
@@ -804,9 +834,9 @@
 
     <!-- 3. NEXT MOVE RECOMMENDATION PANEL (3 LARGE CARDS) -->
     <section class="summary-grid" aria-label="Next Move Recommendations">
-      <!-- Card 1: Best Outside Bets -->
+      <!-- Card 1: Multi-Bet Plan (Place Here Together) -->
       <article class="summary-card">
-        <h2 class="summary-card-title">Best Outside Bets (High Confidence)</h2>
+        <h2 class="summary-card-title">Place Bets Here (Multi-Bet Plan)</h2>
         <div id="bestBetsList" class="best-bets-list"></div>
       </article>
 
@@ -1636,7 +1666,7 @@
           colBox.className = "outside-box";
           colBox.style.gridColumn = "14";
           colBox.style.gridRow = String(gridRow);
-          colBox.innerHTML = `<span class="outside-name">2 to 1</span><span class="outside-pct tabular">32.4%</span>`;
+          colBox.innerHTML = `<span class="outside-name">2 to 1</span><span class="outside-pct tabular">32.4%</span><span class="outside-bet-chips tabular"></span>`;
           el.table.appendChild(colBox);
           outsideBoxes[colKey] = colBox;
         }
@@ -1652,7 +1682,7 @@
           box.className = "outside-box";
           box.style.gridColumn = `${d.colStart} / ${d.colStart + 4}`;
           box.style.gridRow = "4";
-          box.innerHTML = `<span class="outside-name">${d.label}</span><span class="outside-pct tabular">32.4%</span>`;
+          box.innerHTML = `<span class="outside-name">${d.label}</span><span class="outside-pct tabular">32.4%</span><span class="outside-bet-chips tabular"></span>`;
           el.table.appendChild(box);
           outsideBoxes[d.key] = box;
         }
@@ -1671,7 +1701,7 @@
           box.className = "outside-box";
           box.style.gridColumn = `${b.colStart} / ${b.colStart + 2}`;
           box.style.gridRow = "5";
-          box.innerHTML = `<span class="outside-name">${b.label}</span><span class="outside-pct tabular">48.6%</span>`;
+          box.innerHTML = `<span class="outside-name">${b.label}</span><span class="outside-pct tabular">48.6%</span><span class="outside-bet-chips tabular"></span>`;
           el.table.appendChild(box);
           outsideBoxes[b.key] = box;
         }
@@ -1768,17 +1798,56 @@
                   ? `SKIP / NO BET — Best EV (${rankedBets[0] ? rankedBets[0].evPct.toFixed(1) : "0.0"}%) below +1.5%`
                   : `SKIP / NO BET — Not significant (Z=${rankedBets[0].zScore.toFixed(2)} < 2.0)`));
 
-        const top2Keys = new Set(N > 0 && !shouldSkip ? rankedBets.slice(0, 2).map(b => b.key) : []);
+        // Build or read non-conflicting Multi-Bet Portfolio
+        const portfolio = (serverState && serverState.betPortfolio) ? serverState.betPortfolio : (() => {
+          const opposites = { red: "black", black: "red", even: "odd", odd: "even", low: "high", high: "low" };
+          const chosen = new Set();
+          const bets = [];
+          let p1 = 0, pDoz = 0, pCol = 0;
+          for (const b of rankedBets) {
+            if (b.chips <= 0) continue;
+            if (chosen.has(opposites[b.key])) continue;
+            if (b.b === 1) { if (p1 >= 1) continue; p1++; }
+            else if (b.key.startsWith("d")) { if (pDoz >= 1) continue; pDoz++; }
+            else if (b.key.startsWith("c")) { if (pCol >= 1) continue; pCol++; }
+            chosen.add(b.key);
+            bets.push({
+              kind: "outside",
+              key: b.key,
+              label: b.label,
+              rr: b.rr,
+              prob: b.prob,
+              evPct: b.evPct,
+              chips: b.chips,
+              chipsText: `Put ${b.chips} chip${b.chips > 1 ? "s" : ""}`
+            });
+            if (bets.length >= 3) break;
+          }
+          const totalChips = bets.reduce((s, x) => s + x.chips, 0);
+          return { bets, totalChips, spotCount: bets.length, coveragePct: 0 };
+        })();
+
+        const portfolioOutsideMap = new Map();
+        for (const item of (portfolio.bets || [])) {
+          if (item.kind === "outside") {
+            portfolioOutsideMap.set(item.key, item.chips);
+          }
+        }
 
         for (const b of rankedBets) {
           const box = outsideBoxes[b.key];
           if (box) {
             box.querySelector(".outside-pct").textContent = `${(b.prob * 100).toFixed(1)}%`;
-            box.classList.toggle("highlight-bet", top2Keys.has(b.key));
+            const activeChips = !shouldSkip ? portfolioOutsideMap.get(b.key) : 0;
+            box.classList.toggle("highlight-bet", Boolean(activeChips && activeChips > 0));
+            const chipTag = box.querySelector(".outside-bet-chips");
+            if (chipTag) {
+              chipTag.textContent = activeChips > 0 ? `${activeChips} chip${activeChips > 1 ? "s" : ""}` : "";
+            }
           }
         }
 
-        // Card 1: Best Outside Bets (R:R + EV + Kelly + Confidence Gate)
+        // Card 1: Multi-Bet Plan (Simultaneous Spots + Chip Counts)
         if (N === 0) {
           el.bestBetsList.innerHTML = `
             <div class="best-bet-item" style="border-color: var(--border);">
@@ -1789,25 +1858,25 @@
               <div class="best-bet-bar-track"><div class="best-bet-bar-fill" style="width:0%"></div></div>
             </div>
           `;
-        } else {
-          const skipHtml = shouldSkip ? `<div class="skip-banner tabular">${skipReason}</div>` : "";
-          const cardsHtml = rankedBets.slice(0, shouldSkip ? 1 : 2).map(b => {
+        } else if (!shouldSkip && portfolio.bets && portfolio.bets.length > 0) {
+          const summaryHtml = `
+            <div class="portfolio-summary tabular">
+              <span>Place ${portfolio.totalChips} chips across ${portfolio.spotCount} spot${portfolio.spotCount > 1 ? "s" : ""}</span>
+              ${portfolio.coveragePct > 0 ? `<span>Coverage: ${portfolio.coveragePct}%</span>` : ""}
+            </div>
+          `;
+          const itemsHtml = portfolio.bets.map(b => {
             const pct = (b.prob * 100).toFixed(1);
             const evSign = b.evPct >= 0 ? "+" : "";
-            const evColor = b.evPct > 1.5 ? "#34d399" : b.evPct >= 0 ? "#fcd34d" : "#fda4af";
-            const betChips = Number(b.chips || 0);
-            const chipBadge = betChips > 0
-              ? `<span class="chip-pill">Put ${betChips} chip${betChips > 1 ? "s" : ""}</span>`
-              : `<span class="chip-pill zero">0 chips</span>`;
             return `
-              <div class="best-bet-item" style="${shouldSkip ? "opacity:0.78;border-color:var(--border);" : ""}">
+              <div class="best-bet-item">
                 <div class="best-bet-row">
                   <span class="best-bet-name">${b.label}</span>
-                  <span class="best-bet-pct tabular" style="color:${evColor};">${pct}%</span>
+                  <span class="chip-pill">${b.chipsText}</span>
                 </div>
                 <div class="best-bet-meta tabular">
-                  <span>R:R ${b.rr} &bull; EV <strong style="color:${evColor};">${evSign}${b.evPct.toFixed(1)}%</strong></span>
-                  ${chipBadge}
+                  <span>P=${pct}% &bull; R:R ${b.rr}</span>
+                  <span>EV <strong style="color:#34d399;">${evSign}${b.evPct.toFixed(1)}%</strong></span>
                 </div>
                 <div class="best-bet-bar-track">
                   <div class="best-bet-bar-fill" style="width:${Math.min(100, b.prob * 100).toFixed(1)}%"></div>
@@ -1815,7 +1884,26 @@
               </div>
             `;
           }).join("");
-          el.bestBetsList.innerHTML = skipHtml + cardsHtml;
+          el.bestBetsList.innerHTML = summaryHtml + itemsHtml;
+        } else {
+          const skipHtml = `<div class="skip-banner tabular">${skipReason}</div>`;
+          const top = rankedBets[0];
+          const topHtml = top ? `
+            <div class="best-bet-item" style="opacity:0.75;border-color:var(--border);">
+              <div class="best-bet-row">
+                <span class="best-bet-name">${top.label}</span>
+                <span class="chip-pill zero">0 chips</span>
+              </div>
+              <div class="best-bet-meta tabular">
+                <span>P=${(top.prob * 100).toFixed(1)}% &bull; R:R ${top.rr}</span>
+                <span>EV ${top.evPct >= 0 ? "+" : ""}${top.evPct.toFixed(1)}%</span>
+              </div>
+              <div class="best-bet-bar-track">
+                <div class="best-bet-bar-fill" style="width:${Math.min(100, top.prob * 100).toFixed(1)}%"></div>
+              </div>
+            </div>
+          ` : "";
+          el.bestBetsList.innerHTML = skipHtml + topHtml;
         }
 
         // Card 2: Top 4 Hot / Due Numbers + Best 5-Number Wheel Zone
