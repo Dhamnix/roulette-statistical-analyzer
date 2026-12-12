@@ -18,6 +18,7 @@ from roulette_bot import (
     load_spins_from_csv_dir,
     load_spins_from_db,
     print_backtest_report,
+    sync_csv_logs_to_sqlite,
 )
 from server import BackendController, make_handler
 
@@ -86,6 +87,7 @@ def main() -> None:
     parser.add_argument("--resume", action="store_true", help="(Default) Warm-start Python ML from past logs.")
     parser.add_argument("--cli", action="store_true", help="Run in terminal interactive mode instead of Web UI.")
     parser.add_argument("--backtest", action="store_true", help="Backtest models on recorded CSV/SQLite logs.")
+    parser.add_argument("--sync-db", action="store_true", help="Sync all CSV logs in logs/ into SQLite database.")
     parser.add_argument("--csv", default=None, help="[Backtest] Specific CSV log path (defaults to all logs/*.csv).")
     parser.add_argument("--simulate", action="store_true", help="Run automated 35s simulated cycle mode.")
     parser.add_argument("--cycles", type=int, default=5, help="[Simulate] Number of 35s cycles (0=infinite).")
@@ -99,6 +101,15 @@ def main() -> None:
     parser.add_argument("--db-path", default="roulette_sessions.db", help="SQLite database path.")
     parser.add_argument("--log-dir", default="logs", help="Directory for CSV session logs.")
     args = parser.parse_args()
+
+    if args.sync_db:
+        stats = sync_csv_logs_to_sqlite(db_path=args.db_path, log_dir=args.log_dir)
+        print(
+            f"SQLite Sync Complete ({args.db_path}): "
+            f"scanned {stats['filesScanned']} CSV(s), inserted {stats['insertedRows']} new row(s), "
+            f"total {stats['totalRows']} cycle(s) across {stats['totalSessions']} session(s)."
+        )
+        return
 
     if args.backtest:
         spins = load_spins_from_csv_dir(log_dir=args.log_dir, csv_file=args.csv)
