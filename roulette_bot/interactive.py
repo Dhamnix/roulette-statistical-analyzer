@@ -599,6 +599,15 @@ class InteractiveRouletteAdvisor:
         blended = np.zeros(37, dtype=np.float64)
         for idx, (_, fn) in enumerate(models):
             blended += weights[idx] * fn(self.history)
+
+        # If Time-Seed / Stateful PRNG is cracked, inject direct PRNG prediction into distribution
+        prng_pred = self.prng_hunter.predict_next_from_prng(next_spin_ts_ms=ts_ms)
+        if prng_pred is not None:
+            prng_num, prng_desc = prng_pred
+            blended = blended * 0.45
+            blended[prng_num] += 0.55
+            leader = f"Time-Seed Cracked: {prng_desc}"
+
         final_probs = _normalize(blended)
 
         outside_ranked = self._compute_outside_ev(final_probs)
@@ -704,10 +713,15 @@ class InteractiveRouletteAdvisor:
             bet_start_ts_ms=self._last_bet_start_ms,
             spin_start_ts_ms=now_ms,
             result_ts_ms=now_ms,
+            history=self.history,
         )
-        self.last_prng_match_str = (
-            f"{prng_match.algorithm} ({prng_match.offset_ms:+d}ms)" if prng_match else None
-        )
+        if self.prng_hunter.stateful_seed is not None:
+            algo, seed_val, _ = self.prng_hunter.stateful_seed
+            self.last_prng_match_str = f"{algo} (seed={seed_val})"
+        elif prng_match is not None:
+            self.last_prng_match_str = f"{prng_match.algorithm} ({prng_match.offset_ms:+d}ms)"
+        else:
+            self.last_prng_match_str = None
 
         record = CycleRecord(
             session_id=self.logger.session_id,
