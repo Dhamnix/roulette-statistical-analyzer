@@ -1868,6 +1868,7 @@
           const itemsHtml = portfolio.bets.map(b => {
             const pct = (b.prob * 100).toFixed(1);
             const evSign = b.evPct >= 0 ? "+" : "";
+            const consStr = b.consensus ? ` &bull; Agree ${b.consensus}/5` : "";
             return `
               <div class="best-bet-item">
                 <div class="best-bet-row">
@@ -1875,7 +1876,7 @@
                   <span class="chip-pill">${b.chipsText}</span>
                 </div>
                 <div class="best-bet-meta tabular">
-                  <span>P=${pct}% &bull; R:R ${b.rr}</span>
+                  <span>P=${pct}% &bull; R:R ${b.rr}${consStr}</span>
                   <span>EV <strong style="color:#34d399;">${evSign}${b.evPct.toFixed(1)}%</strong></span>
                 </div>
                 <div class="best-bet-bar-track">

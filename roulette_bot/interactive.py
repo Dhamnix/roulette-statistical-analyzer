@@ -105,6 +105,7 @@ class InteractiveRouletteAdvisor:
     MIN_SPINS_FOR_BET = 5
     MIN_EV_EDGE = 0.005  # +0.5% EV minimum
     MIN_Z_SCORE = 1.0    # >= 1.0 sigma statistical edge
+    MIN_CONSENSUS = 3    # At least 3 out of 5 models must agree
     MAX_SESSION_LOSS_PCT = -15.0  # Pause betting if live backtest ROI drops below -15%
 
     def __init__(
@@ -262,35 +263,54 @@ class InteractiveRouletteAdvisor:
         return _normalize(probs)
 
     def _prob_wheel_sector(self, hist: List[int]) -> np.ndarray:
+        """Physical European wheel sector heat + Dealer Signature pocket-jump (+/-2) model."""
         n = len(hist)
         if n == 0:
             return np.full(37, 1.0 / 37.0)
 
         sector_w = {"voisins": 0.0, "tiers": 0.0, "orphelins": 0.0}
         heat = np.zeros(37, dtype=np.float64)
+        jump_heat = np.zeros(37, dtype=np.float64)
         total_w = 0.0
+        jump_total = 0.0
         kernel = ((0, 1.0), (1, 0.45), (-1, 0.45), (2, 0.15), (-2, 0.15))
+        jump_kernel = ((0, 1.0), (1, 0.50), (-1, 0.50), (2, 0.20), (-2, 0.20))
 
         for i, num in enumerate(hist):
-            w = 0.95 ** (n - 1 - i)
+            w = 0.94 ** (n - 1 - i)
             total_w += w
             sector_w[_wheel_sector(num)] += w
             pos = WHEEL_POS[num]
             for off, kw in kernel:
                 heat[EUROPEAN_WHEEL_ORDER[(pos + off) % 37]] += w * kw
 
+            if i > 0:
+                prev_pos = WHEEL_POS[hist[i - 1]]
+                base_jump = (pos - prev_pos) % 37
+                for off, kw in jump_kernel:
+                    jump_heat[(base_jump + off) % 37] += w * kw
+                jump_total += w * 2.4
+
         priors = {"voisins": 17.0 / 37.0, "tiers": 12.0 / 37.0, "orphelins": 8.0 / 37.0}
         mult = {s: ((sector_w[s] + 35.0 * priors[s]) / (total_w + 35.0)) / priors[s] for s in priors}
 
         heat_sum = float(heat.sum())
+        last_pos = WHEEL_POS[hist[-1]]
         out = np.zeros(37, dtype=np.float64)
         for i in range(37):
             p_heat = (heat[i] + 50.0 / 37.0) / (heat_sum + 50.0)
-            out[i] = p_heat * (mult[_wheel_sector(i)] ** 0.45)
+            jump_dist = (WHEEL_POS[i] - last_pos) % 37
+            p_jump = (jump_heat[jump_dist] + 45.0 / 37.0) / (jump_total + 45.0) if jump_total > 0 else (1.0 / 37.0)
+            out[i] = (0.55 * p_heat + 0.45 * p_jump) * (mult[_wheel_sector(i)] ** 0.45)
         return _normalize(out)
 
-    def _compute_outside_ev(self, final_probs: np.ndarray) -> List[Dict[str, Any]]:
-        """Evaluate all 12 outside bets using R:R, Expected Value (EV), and Fractional Kelly."""
+    def _compute_outside_ev(
+        self,
+        final_probs: np.ndarray,
+        model_preds: Optional[List[np.ndarray]] = None,
+        prng_cracked: bool = False,
+    ) -> List[Dict[str, Any]]:
+        """Evaluate all 12 outside bets using R:R, EV, Fractional Kelly, and 5-Model Consensus."""
         defs = [
             ("red", "RED", sum(float(final_probs[i]) for i in range(1, 37) if get_color(i) == "red"), 1.0),
             ("black", "BLACK", sum(float(final_probs[i]) for i in range(1, 37) if get_color(i) == "black"), 1.0),
@@ -317,15 +337,24 @@ class InteractiveRouletteAdvisor:
             se = math.sqrt((p0 * (1.0 - p0)) / max(1, n_hist))
             obs_hits = sum(1 for x in self.history if _check_outside_hit(key, x))
             p_obs = (obs_hits / n_hist) if n_hist > 0 else p0
-            # Statistical significance Z-score must be computed on observed empirical frequency
             z_score = (p_obs - p0) / se if n_hist > 0 and se > 0 else 0.0
             ev = prob * (b + 1.0) - 1.0
             kelly_full = max(0.0, ev / b)
             kelly_quarter_pct = min(8.0, kelly_full * 0.25 * 100.0)
+
+            # Count independent model consensus votes (probability > p0 + 0.002)
+            consensus = 0
+            if model_preds:
+                for mp in model_preds:
+                    p_m = sum(float(mp[i]) for i in range(1, 37) if _check_outside_hit(key, i))
+                    if p_m > p0 + 0.002:
+                        consensus += 1
+
             passes_gate = (
                 n_hist >= self.MIN_SPINS_FOR_BET
                 and ev >= self.MIN_EV_EDGE
                 and z_score >= self.MIN_Z_SCORE
+                and (prng_cracked or consensus >= self.MIN_CONSENSUS)
                 and not stop_loss_hit
                 and current_chips > 0
             )
@@ -339,11 +368,12 @@ class InteractiveRouletteAdvisor:
                 "ev": ev,
                 "evPct": ev * 100.0,
                 "zScore": round(z_score, 2),
+                "consensus": consensus,
                 "kellyPct": kelly_quarter_pct,
                 "chips": rec_chips,
             })
 
-        bets.sort(key=lambda x: (x["kellyPct"], x["ev"]), reverse=True)
+        bets.sort(key=lambda x: (x["consensus"], x["kellyPct"], x["ev"]), reverse=True)
         return bets
 
     def _compute_best_wheel_zone(self, final_probs: np.ndarray) -> Dict[str, Any]:
@@ -482,6 +512,7 @@ class InteractiveRouletteAdvisor:
                 "b": b["b"],
                 "prob": b["prob"],
                 "evPct": b["evPct"],
+                "consensus": b.get("consensus", 0),
                 "chips": b["chips"],
                 "chipsText": f"Put {b['chips']} chip{'s' if b['chips'] != 1 else ''}",
                 "numbers": [x for x in range(1, 37) if _check_outside_hit(key, x)],
@@ -596,12 +627,14 @@ class InteractiveRouletteAdvisor:
             weights = np.full(len(models), 1.0 / len(models))
             leader = "Warming Up (Balanced)"
 
+        model_preds = [fn(self.history) for _, fn in models]
         blended = np.zeros(37, dtype=np.float64)
-        for idx, (_, fn) in enumerate(models):
-            blended += weights[idx] * fn(self.history)
+        for idx, mp in enumerate(model_preds):
+            blended += weights[idx] * mp
 
         # If Time-Seed / Stateful PRNG is cracked, inject direct PRNG prediction into distribution
         prng_pred = self.prng_hunter.predict_next_from_prng(next_spin_ts_ms=ts_ms)
+        prng_cracked = prng_pred is not None
         if prng_pred is not None:
             prng_num, prng_desc = prng_pred
             blended = blended * 0.45
@@ -610,7 +643,7 @@ class InteractiveRouletteAdvisor:
 
         final_probs = _normalize(blended)
 
-        outside_ranked = self._compute_outside_ev(final_probs)
+        outside_ranked = self._compute_outside_ev(final_probs, model_preds=model_preds, prng_cracked=prng_cracked)
         wheel_zone = self._compute_best_wheel_zone(final_probs)
         inside_combo = self._compute_best_inside_combo(final_probs)
         portfolio = self._build_bet_portfolio(final_probs, outside_ranked, wheel_zone, inside_combo)
@@ -618,6 +651,7 @@ class InteractiveRouletteAdvisor:
         best_bet = outside_ranked[0] if outside_ranked else None
         best_ev = best_bet["ev"] if best_bet else -1.0
         best_z = best_bet["zScore"] if best_bet else 0.0
+        best_cons = best_bet["consensus"] if best_bet else 0
         br_stats = self.get_bankroll_stats()
         stop_loss_hit = br_stats["betsPlaced"] >= 5 and br_stats["roiPct"] <= self.MAX_SESSION_LOSS_PCT
 
@@ -630,9 +664,11 @@ class InteractiveRouletteAdvisor:
         elif portfolio["spotCount"] == 0:
             should_skip = True
             if best_ev < self.MIN_EV_EDGE:
-                skip_reason = f"SKIP / NO BET — Best EV ({best_ev * 100:+.1f}%) below +1.5%"
-            else:
+                skip_reason = f"SKIP / NO BET — Best EV ({best_ev * 100:+.1f}%) below +0.5%"
+            elif best_z < self.MIN_Z_SCORE:
                 skip_reason = f"SKIP / NO BET — Not statistically significant (Z={best_z:.2f} < {self.MIN_Z_SCORE:.1f})"
+            else:
+                skip_reason = f"SKIP / NO BET — Low model consensus ({best_cons}/5 < {self.MIN_CONSENSUS}/5)"
         else:
             should_skip = False
             skip_reason = ""
