@@ -2,7 +2,10 @@
 
 A modern **European Roulette (0–36)** statistical analyzer, pattern detector, and live adaptive machine learning system with both a sleek **localhost web dashboard** and a **modular Python backend**.
 
-> **Disclaimer:** Built for statistical analysis, pattern research, and educational experimentation. Standard fair/CSPRNG roulette has a fixed `-2.70%` house edge (`1/37`) regardless of past spins; the system enforces a strict `Z ≥ 2.0` statistical significance gate (`30+` spins) before recommending any wager.
+> **Important Reality Check / هشدار مهم:**
+> This tool **only works if the wheel or game RNG actually has a real bias or weak/time-seeded PRNG**. On a fair wheel or standard CSPRNG server, **no pattern exists to find** — chasing predictions on a fair table will only waste your time and lose money to the `-2.70%` house edge.
+>
+> **فقط در صورتی بایاس و الگو پیدا می‌شود که بازی یا چرخ واقعاً بایاس‌دار یا دارای PRNG ضعیف باشد؛ روی چرخ سالم و RNG استاندارد هیچ الگویی پیدا نمی‌شود و اگر دنبال برد تضمینی باشید فقط وقت و پولتان را از دست می‌دهید!**
 
 ---
 
