@@ -102,9 +102,9 @@ class InteractiveRouletteAdvisor:
     """Interactive advisor with Online ML, Ensemble, R:R + EV + Kelly sizing, and Bankroll tracking."""
 
     INITIAL_BANKROLL = 100.0
-    MIN_SPINS_FOR_BET = 30
-    MIN_EV_EDGE = 0.015  # +1.5% EV minimum
-    MIN_Z_SCORE = 2.0    # >= 2.0 sigma statistical significance required (~p < 0.023)
+    MIN_SPINS_FOR_BET = 5
+    MIN_EV_EDGE = 0.005  # +0.5% EV minimum
+    MIN_Z_SCORE = 1.0    # >= 1.0 sigma statistical edge
     MAX_SESSION_LOSS_PCT = -15.0  # Pause betting if live backtest ROI drops below -15%
 
     def __init__(

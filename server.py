@@ -26,7 +26,7 @@ INDEX_PATH = BASE_DIR / "index.html"
 class BackendController:
     """Thread-safe controller wrapping InteractiveRouletteAdvisor for HTTP requests."""
 
-    def __init__(self, db_path: str = "roulette_sessions.db", log_dir: str = "logs", resume: bool = False) -> None:
+    def __init__(self, db_path: str = "roulette_sessions.db", log_dir: str = "logs", resume: bool = True) -> None:
         self.db_path = db_path
         self.log_dir = log_dir
         self._lock = threading.Lock()
@@ -49,22 +49,14 @@ class BackendController:
         )
 
     def _warm_from_db(self) -> int:
-        import sqlite3
-        path = Path(self.db_path)
-        if not path.exists():
-            return 0
-        conn = sqlite3.connect(str(path))
-        try:
-            rows = conn.execute(
-                "SELECT actual_number, result_ts_ms FROM cycle_logs ORDER BY id ASC"
-            ).fetchall()
-        except sqlite3.OperationalError:
-            return 0
-        finally:
-            conn.close()
+        from roulette_bot.backtester import load_spins_from_csv_dir, load_spins_from_db
+
+        rows = load_spins_from_db(self.db_path)
+        if not rows:
+            rows = load_spins_from_csv_dir(log_dir=self.log_dir)
 
         for actual_num, ts_ms in rows:
-            feats = self.learner.build_features(timestamp_ms=ts_ms, cycle_elapsed_sec=0.0, user_bets=[])
+            feats = self.learner.build_features(timestamp_ms=ts_ms or 1700000000000, cycle_elapsed_sec=0.0, user_bets=[])
             _, ml_probs = self.learner.predict_top3(feats)
             self.learner.learn_from_outcome(feats, int(actual_num), ml_probs)
             self.advisor.history.append(int(actual_num))

@@ -82,7 +82,8 @@ def main() -> None:
     parser.add_argument("--host", default="127.0.0.1", help="Host to bind (default: 127.0.0.1)")
     parser.add_argument("--port", type=int, default=8000, help="Port for localhost web UI (default: 8000)")
     parser.add_argument("--no-browser", action="store_true", help="Do not auto-open the browser.")
-    parser.add_argument("--resume", action="store_true", help="Warm-start Python ML from previous SQLite spins.")
+    parser.add_argument("--fresh", action="store_true", help="Start fresh without loading past session logs.")
+    parser.add_argument("--resume", action="store_true", help="(Default) Warm-start Python ML from past logs.")
     parser.add_argument("--cli", action="store_true", help="Run in terminal interactive mode instead of Web UI.")
     parser.add_argument("--backtest", action="store_true", help="Backtest models on recorded CSV/SQLite logs.")
     parser.add_argument("--csv", default=None, help="[Backtest] Specific CSV log path (defaults to all logs/*.csv).")
@@ -113,7 +114,7 @@ def main() -> None:
             port=args.port,
             db_path=args.db_path,
             log_dir=args.log_dir,
-            resume=args.resume,
+            resume=not args.fresh,
             open_browser=not args.no_browser,
         )
         return
@@ -142,9 +143,9 @@ def main() -> None:
             logger=logger,
             total_chips=start_chips,
         )
-        if args.resume:
+        if not args.fresh:
             loaded = _warm_from_db(advisor, args.db_path)
-            print(f"Resumed {loaded} historical spins from {args.db_path}.")
+            print(f"Loaded {loaded} historical spins from {args.db_path}.")
         advisor.run_interactive()
 
 

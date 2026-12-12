@@ -1780,7 +1780,7 @@
             const zScore = N > 0 && se > 0 ? (item.prob - p0) / se : 0;
             const ev = item.prob * (item.b + 1) - 1;
             const kellyPct = Math.min(8, Math.max(0, (ev / item.b) * 0.25 * 100));
-            const chips = (N >= 30 && ev >= 0.015 && zScore >= 2.0 && curChips > 0)
+            const chips = (N >= 5 && ev >= 0.005 && zScore >= 1.0 && curChips > 0)
               ? Math.max(1, Math.min(curChips, Math.round(curChips * (kellyPct / 100))))
               : 0;
             return { ...item, rr: `${item.b}:1`, ev, evPct: ev * 100, zScore, kellyPct, chips };
@@ -1789,14 +1789,14 @@
 
         const shouldSkip = serverState
           ? Boolean(serverState.shouldSkip)
-          : (N < 30 || !rankedBets[0] || rankedBets[0].ev < 0.015 || rankedBets[0].zScore < 2.0);
+          : (N < 5 || !rankedBets[0] || rankedBets[0].ev < 0.005 || rankedBets[0].zScore < 1.0);
         const skipReason = serverState && serverState.skipReason
           ? serverState.skipReason
-          : (N < 30
-              ? `WAIT / NO BET — Need 30+ spins (${N}/30)`
-              : (!rankedBets[0] || rankedBets[0].ev < 0.015
-                  ? `SKIP / NO BET — Best EV (${rankedBets[0] ? rankedBets[0].evPct.toFixed(1) : "0.0"}%) below +1.5%`
-                  : `SKIP / NO BET — Not significant (Z=${rankedBets[0].zScore.toFixed(2)} < 2.0)`));
+          : (N < 5
+              ? `WAIT / NO BET — Need 5+ spins (${N}/5)`
+              : (!rankedBets[0] || rankedBets[0].ev < 0.005
+                  ? `SKIP / NO BET — Best EV (${rankedBets[0] ? rankedBets[0].evPct.toFixed(1) : "0.0"}%) below +0.5%`
+                  : `SKIP / NO BET — Not significant (Z=${rankedBets[0].zScore.toFixed(2)} < 1.0)`));
 
         // Build or read non-conflicting Multi-Bet Portfolio
         const portfolio = (serverState && serverState.betPortfolio) ? serverState.betPortfolio : (() => {
